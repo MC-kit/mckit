@@ -63,33 +63,32 @@ jobs:
         uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
 
   
-  # typing:
-  #   runs-on: ubuntu-latest
-  #   if: |
-  #     !contains(github.event.head_commit.message, '[skip_ci]')
-  #   steps:
-  #     - name: ✅ Check out the repository
-  #       uses: actions/checkout@v7
-        # with:
-        #   persist-credentials: false
+  typing:
+    runs-on: ubuntu-latest
+    if: |
+      !contains(github.event.head_commit.message, '[skip_ci]')
+    steps:
+      - name: ✅ Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-  #     - name: 📦 Install uv
-  #       uses: astral-sh/setup-uv@v6
-  #       with:
-  #         python-version: ${{ env.DEFAULT_PYTHON }}
-  #         enable-cache: true
-  #         cache-dependency-glob: |
-  #           **/uv.lock
-  #           **/pyproject.toml      
+      - name: 📦 Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ env.DEFAULT_PYTHON }}
+          enable-cache: true
+          cache-dependency-glob: |
+            **/uv.lock
+            **/pyproject.toml      
 
-  #     - name: 🐍 Install the project
-  #       run: |
-  #         uv sync --all-extras --no-dev --group mypy
-  #         uv pip list
+      - name: 🐍 Install the project
+        run: |
+          uv sync --no-dev --group ty
 
-  #     # - name: 📦 Run mypy static type checks
-  #     #  run: |
-  #     #    uv run mypy src docs/source/conf.py
+      - name: 📦 Run mypy static type checks
+        run: |
+         uv run ty check
 
 
   docs:
@@ -134,11 +133,6 @@ jobs:
           - 3.14+freethreaded
           - 3.15
           - 3.15+freethreaded
-        exclude:
-          - os: 'macos-latest'
-            python-version: '3.14'   # TODO 'ply' error
-          - os: 'macos-latest'
-            python-version: '3.14-freethreaded'   # TODO 'ply' error
 
     steps:
 
