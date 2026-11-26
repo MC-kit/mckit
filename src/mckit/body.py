@@ -131,7 +131,7 @@ class Shape(_Shape):
         self._calculate_hash(opc, *args)
 
     @property
-    def args(self) -> tuple[Shape | Surface, ...]:  # ty: ignore[invalid-property-type-override]
+    def args(self) -> tuple[Shape | Surface, ...]:  # ty: ignore[invalid-property-override]
         """Gets the shape's arguments as the wrapper objects defined in this module."""
         return cast("tuple[Shape | Surface, ...]", super().args)
 
@@ -594,9 +594,19 @@ def _clean_args(
                     return "R", []
             i += 1
         # TODO dvp: make args unique: args = list(set(args))
+
+        # TODO @dvp: this sorting looks useless, we'd better have deterministic sort by type,number,
+        #            sense, complexity, and so on, or just keep the existing order without sorting at all.
+        #            Check why whithout the following the order of shapes changes from the original:
+        # home/dvp/dev/mckit/tests/parser/test_mcnp_input_parser.py:355:
+        # in test_complementary_cell_reference_resolved_in_second_pass
+        # assert re.match(r"^1\s+0\s+-10\s+20$", first_cell_spec), (
+        #            Remove the sorting in that place and below, may be, revise tests.
         shapes.sort(key=hash)
+
         if len(shapes) == 0:
             opc = "E" if opc == "U" else "R"
+
     if len(shapes) == 1 and isinstance(shapes[0], Shape):
         if opc in {"S", "I", "U"}:
             return shapes[0].opc, cast("tuple[Shape, ...]", shapes[0].args)
@@ -888,7 +898,7 @@ class Body(Card):
         return result
 
     # TODO @dvp: the method is used for printing, we'd better introduce virtual method print(self, out: TextIO)?
-    # TODO @dvp: in that case we could just return original text if available
+    #            in that case we could just return original text if available
     def mcnp_words(self, pretty=False) -> list[str]:
         words = [str(self.name()), " "]
         if self._mat is not None:
@@ -1122,6 +1132,7 @@ class Body(Card):
         -------
             The result of this cell transformation.
         """
+        # TODO @dvp: if stop applying transformation on Body initialization, this code should be revised
         geometry = self._shape.transform(transformation)
         cell = Body(
             geometry,
@@ -1131,6 +1142,11 @@ class Body(Card):
         )
         fill = cell._fill
         if fill is not None:
+            # TODO @dvp: check if we need to apply transformation to a filler?
+            #            probably, the filled cell transformation will do.
+            #            Check MCNP docs and experiment with simple geometry.
+            #            Add resolution comment here.
+            # This is IMPORTANT!
             tr_in = fill.transformation
             new_tr = transformation if tr_in is None else transformation.apply2transform(tr_in)
             fill.transformation = new_tr
