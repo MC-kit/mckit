@@ -1,0 +1,142 @@
+# Configuration file for `prek`, a git hook framework written in Rust.
+# See https://prek.j178.dev for more information.
+#:schema https://www.schemastore.org/prek.json
+[[repos]]
+repo = "builtin"
+hooks = [
+  {
+    id = "check-added-large-files",
+    exclude = "(uv|pixi).lock"
+  },
+  { id = "check-case-conflict" },
+  { id = "check-executables-have-shebangs" },
+  { id = "check-illegal-windows-names"},
+  {
+    id = "check-json",
+    exclude = "notebooks"
+  },
+  {
+    id = "check-merge-conflict",
+    exclude = '\.rst$'
+  },
+  { id = "check-shebang-scripts-are-executable" },
+  { id = "check-symlinks" },
+  { id = "check-toml" },
+  { id = "check-yaml" },
+  { id = "destroyed-symlinks"},
+  { id = "detect-private-key" },
+  { id = "mixed-line-ending" },
+  {
+    id = "pretty-format-json",
+    args = [
+      "--autofix",
+      "--no-ensure-ascii",
+      "--no-sort-keys"
+    ],
+    exclude = 'data|\.ipynb$'
+  }
+]
+[[repos]]
+repo = "https://github.com/pre-commit/pre-commit-hooks"
+rev = "v6.0.0"
+hooks = [
+  {
+    id = "check-ast",
+    exclude = "notebooks"
+  },
+  {
+    id = "debug-statements",
+    exclude = "notebooks"
+  },
+  {
+    id = "name-tests-test",
+    exclude = "common.py|help*.*py",
+    args = ["--pytest-test-first"]
+  },
+]
+
+[[repos]]
+repo = "https://github.com/python-jsonschema/check-jsonschema"
+rev = "0.37.4"
+hooks = [
+  { id = "check-dependabot" },
+  {
+    id = "check-github-workflows",
+    args = ["--verbose"]
+  },
+  { id = "check-readthedocs" }
+]
+
+[[repos]]
+repo = "https://github.com/tox-dev/pyproject-fmt"
+rev = "v2.26.0"
+hooks = [
+  { id = "pyproject-fmt" }
+]
+
+[[repos]]
+repo = "https://github.com/fredrikaverpil/creosote"
+rev = "v5.2.0"
+hooks = [
+  { id = "creosote" }
+]
+
+[[repos]]
+repo = "https://github.com/astral-sh/uv-pre-commit"
+rev = "0.12.1"
+hooks = [
+  { id = "uv-lock" }
+]
+
+[[repos]]
+repo = "https://github.com/astral-sh/ruff-pre-commit"
+rev = "v0.16.1"
+hooks = [
+  {
+    id = "ruff-check",
+    exclude = "^notebooks|^extern"
+  },
+  {
+    id = "ruff-format",
+    exclude = "^notebooks|^extern|ipynb$"
+  }
+]
+
+[[repos]]
+repo = "https://github.com/shellcheck-py/shellcheck-py"
+rev = "v0.11.0.1"
+hooks = [
+  {
+    id = "shellcheck",
+    args = ["--external-sources"],
+    stages = ["manual"]
+  }
+]
+
+[[repos]]
+repo = "meta"
+hooks = [
+  { id = "check-hooks-apply" },
+  { id = "check-useless-excludes" }
+]
+
+[[repos]]
+repo = "https://github.com/BlankSpruce/gersemi-pre-commit"
+rev = "0.29.2"
+hooks = [
+  { id = "gersemi" }
+]
+
+[[repos]]
+repo = "https://github.com/pre-commit/mirrors-clang-format"
+rev = "v22.1.8"
+hooks = [
+  {
+    id = "clang-format",
+    types_or = [
+      "c++",
+      "c",
+      "cuda"
+    ]
+  }
+]
