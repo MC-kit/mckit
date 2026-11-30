@@ -131,7 +131,7 @@ class Shape(_Shape):
         self._calculate_hash(opc, *args)
 
     @property
-    def args(self) -> tuple[Shape | Surface, ...]:  # ty: ignore[invalid-property-override]
+    def args(self) -> tuple[Shape | Surface, ...]:  # ty: ignore[incompatible-property-override]
         """Gets the shape's arguments as the wrapper objects defined in this module."""
         return cast("tuple[Shape | Surface, ...]", super().args)
 
