@@ -11,16 +11,12 @@ hooks = [
   { id = "check-case-conflict" },
   { id = "check-executables-have-shebangs" },
   { id = "check-illegal-windows-names"},
-  {
-    id = "check-json",
-    exclude = "notebooks"
-  },
+  { id = "check-json" },
   {
     id = "check-merge-conflict",
     exclude = '\.rst$'
   },
   { id = "check-shebang-scripts-are-executable" },
-  { id = "check-symlinks" },
   { id = "check-toml" },
   { id = "check-yaml" },
   { id = "destroyed-symlinks"},
@@ -35,6 +31,15 @@ hooks = [
     ],
     exclude = 'data|\.ipynb$'
   }
+]
+[[repos]]
+repo = "https://github.com/astral-sh/ty-pre-commit"
+rev = "v0.0.112" # ty version.
+hooks = [
+  {
+    id = "ty",
+    always_run = false
+  },
 ]
 [[repos]]
 repo = "https://github.com/pre-commit/pre-commit-hooks"

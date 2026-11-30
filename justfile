@@ -98,7 +98,7 @@ export JUST_LOG := log
 
 # Check style and test
 [group('dev')]
-@check: pre-commit test
+@check: prek test
 
 # Check style includeing mypy and pylint and test
 [group('dev')]
@@ -113,14 +113,14 @@ export JUST_LOG := log
 # update tools
 [group('dev')]
 @up-tools:
-    pre-commit autoupdate
-    pre-commit run -a 
+    prek autoupdate
+    prek run -a 
 
 # update dependencies
 [group('dev')]
 @up:
     uv sync --upgrade --all-extras
-    pre-commit run -a 
+    prek run -a 
     pytest
 
 # show dependencies
@@ -180,10 +180,15 @@ typeguard *args:
     ruff check --fix src tests
     ruff format src tests
 
-# Run pre-commit on all files
+# # Run pre-commit on all files
+# [group('style')]
+# @pre-commit:
+#     uv run --no-dev --group pre-commit pre-commit run --show-diff-on-failure --color=always --all-files
+
+# Run prek on all files
 [group('style')]
-@pre-commit:
-    uv run --no-dev --group pre-commit pre-commit run --show-diff-on-failure --color=always --all-files
+@prek:
+    uv run --no-dev --group prek prek run --show-diff-on-failure --color=always --all-files
 
 # Run mypy
 [group('style')]
