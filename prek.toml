@@ -125,11 +125,12 @@ hooks = [
   { id = "check-useless-excludes" }
 ]
 
+
 [[repos]]
 repo = "https://github.com/BlankSpruce/gersemi-pre-commit"
 rev = "0.29.2"
 hooks = [
-  { id = "gersemi" }
+  { id = "gersemi", name="Format CMake files"}
 ]
 
 [[repos]]
