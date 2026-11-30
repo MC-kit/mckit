@@ -4,15 +4,17 @@ from collections.abc import Iterable
 
 from mckit.body import GLOBAL_BOX, Body, Card
 from mckit.constants import MIN_BOX_VOLUME
+from mckit.transformation import Transformation
 from mckit.utils.indexes import Index, NumberedItemNotFoundError
 
 
 class DummyCell(Body):
     """To substitute cell when it's not found."""
 
+    __slots__ = ()
+
     def __init__(self, name: int):
-        Card.__init__(self, name=name, comment="dummy")
-        self._name = name
+        Card.__init__(self, name=name, comment=["dummy"])
 
     def __hash__(self):
         return Card.__hash__(self)
@@ -45,7 +47,7 @@ class DummyCell(Body):
     def fill(self, universe=None, recurrent=False, simplify=False, **kwargs):
         raise NotImplementedError("The method is not available in dummy object")
 
-    def transform(self, tr):
+    def transform(self, transformation: Transformation) -> Body:
         raise NotImplementedError("The method is not available in dummy object")
 
 

@@ -1,3 +1,5 @@
+from typing import Literal
+
 import numpy as np
 
 from numpy.typing import ArrayLike
@@ -47,8 +49,8 @@ class Shape:
     # "I" - intersection of Shapes, "C" - complement of a Surface,
     # "E" - empty shape, "U" - union of Shapes, "S" - identity of a Surface,
     # "R" - universe shape.
-    opc: str
-    invert_opc: str
+    opc: Literal["I", "U", "E", "R", "S", "C"]
+    invert_opc: Literal["I", "U", "E", "R", "S", "C"]
     args: tuple[Shape | Surface, ...]
     def __init__(self, _opc: str, *_args: Shape | Surface) -> None: ...
     def test_points(self, points: ArrayLike) -> NPInt8Array: ...
@@ -124,7 +126,7 @@ class Torus(Surface):
 class RCC(Surface):
     def __init__(self, cylinder: Cylinder, top: Plane, bot: Plane, /) -> None: ...
     @property
-    def surfaces(self) -> tuple[Surface, ...]: ...
+    def surfaces(self) -> tuple[Cylinder, Plane, Plane]: ...
 
 class BOX(Surface):
     def __init__(
@@ -138,7 +140,7 @@ class BOX(Surface):
         /,
     ) -> None: ...
     @property
-    def surfaces(self) -> tuple[Surface, ...]: ...
+    def surfaces(self) -> tuple[Plane, Plane, Plane, Plane, Plane, Plane]: ...
 
 EX: NPFloatArray
 EY: NPFloatArray

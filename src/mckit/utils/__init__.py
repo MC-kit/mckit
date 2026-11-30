@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from mckit.utils._resource import path_resolver
 from mckit.utils._text import match_comment
 from mckit.utils.accept import TVisitor, accept, on_unknown_acceptor
@@ -9,8 +11,6 @@ from mckit.utils.misc import (
     MAX_DIGITS,
     are_equal,
     compute_hash,
-    deepcopy,
-    filter_dict,
     get_decades,
     is_in,
     is_sorted,
@@ -63,7 +63,6 @@ __all__ = [
     "compute_hash",
     "deepcopy",
     "default_name_key",
-    "filter_dict",
     "find_git_root_dir",
     "get_decades",
     "get_last_line",

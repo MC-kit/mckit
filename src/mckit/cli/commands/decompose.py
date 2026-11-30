@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from mckit import Universe
 from mckit.cli._logging import logger
 from mckit.parser.mcnp_input_parser import ParseResult, from_file
 from mckit.universe import collect_transformations
+from mckit.utils.named import Name
 
 from .common import save_mcnp
 
@@ -28,10 +31,8 @@ def get_default_output_directory(source):
 def move_universe_attribute_to_comments(universe):
     no = universe.name()
     for cell in universe:
-        cell.options.pop("U", None)
-        comm = cell.options.get("comment", [])
-        comm.append(f"U={no}")
-        cell.options["comment"] = comm
+        cell.universe = None
+        cell.add_comment(f"U={no}")
 
 
 def decompose(output, fill_descriptor_path, source, override, encoding):
@@ -55,19 +56,18 @@ def decompose(output, fill_descriptor_path, source, override, encoding):
         "created": datetime.now(),
     }
     for c in model:
-        fill = c.options.pop("FILL", None)
-        if fill:
-            universe = fill["universe"]
+        fill = c.filling
+        c.filling = None
+        if fill is not None:
+            universe = fill.universe
             words = [f"FILL={universe.name()}"]
-            transform = fill.get("transform", None)
+            transform = fill.transformation
             if transform:
                 words[0] = "*" + words[0]
                 words.append("(")
                 words.extend(transform.get_words())
                 words.append(")")
-            comm = c.options.get("comment", [])
-            comm.append("".join(words))
-            c.options["comment"] = comm
+            c.add_comment("".join(words))
             descriptor = {}
             universe_name = universe.name()
             fn = f"u{universe_name}.i"
@@ -89,7 +89,7 @@ def decompose(output, fill_descriptor_path, source, override, encoding):
                 already_processed_universes.add(universe_name)
 
     named_transformations_descriptor = {}
-    named_transformations = sorted(named_transformations, key=lambda x: x.name())
+    named_transformations = sorted(named_transformations, key=lambda x: cast(Name, x.name()))
     for t in named_transformations:
         named_transformations_descriptor[f"tr{t.name()}"] = t.mcnp_words()[2:][1::2]
     fill_descriptor["named_transformations"] = named_transformations_descriptor

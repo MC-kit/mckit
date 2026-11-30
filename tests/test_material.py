@@ -4,10 +4,9 @@ from typing import Any, Final
 
 from copy import deepcopy
 
-# noinspection PyPackageRequirements
 import pytest
 
-from mckit.material import Composition, Element, Material
+from mckit.material import Composition, Element, Material, mixture_by_volume
 
 
 class TestElement:
@@ -520,6 +519,20 @@ class TestElement:
         elem2 = TestElement.elements[arg2]
         test_result = elem1 == elem2
         assert test_result == bool(self.equality[arg1][arg2])
+
+    def test_eq_rejects_non_element(self):
+        assert Element("H") != "H"
+        assert Element("H") != None  # noqa: E711
+
+    def test_str_of_isomer_level_greater_than_one(self):
+        elem = Element("Ta181", isomer=2)
+        assert str(elem) == "Ta-181m1"
+        assert elem.fispact_repr() == "Ta181m1"
+
+    def test_comment(self):
+        elem = Element("H", comment="Plain hydrogen")
+        assert elem.comment == "Plain hydrogen"
+        assert Element("H").comment is None
 
 
 class TestComposition:
@@ -1440,6 +1453,51 @@ class TestComposition:
             ans = {k: pytest.approx(v, rel=1.0e-3) for k, v in Composition(**expected)}
             assert nat._composition == ans
 
+    def test_natural_of_same_charge_isotopes(self):
+        """Reduction succeeds if isotope fractions match the natural abundances."""
+        # The fractions are taken from the natural abundance table for uranium.
+        # All the isotopes of the charge must be present, otherwise normalization
+        # of the fractions shifts them and the tolerance check fails.
+        comp = Composition(atomic=[("U-234", 0.000055), ("U-235", 0.0072), ("U-238", 0.992745)])
+        nat = comp.natural()
+        assert nat is not None
+        assert list(nat) == [(Element("U"), 1.0)]
+        altered = Composition(atomic=[("U-235", 0.5), ("U-238", 0.5)])
+        assert altered.natural() is None
+
+    def test_natural_of_isomeric_states(self):
+        """Isomers merge into the natural element when it is mono-isotopic."""
+        comp = Composition(atomic=[(Element("F-19"), 0.5), (Element("F-19", isomer=1), 0.5)])
+        nat = comp.natural()
+        assert nat is not None
+        assert list(nat) == [(Element("F"), 1.0)]
+
+    def test_eq_rejects_non_composition(self):
+        comp = Composition(atomic=[("H", 1)])
+        assert comp != "H"
+
+    def test_getitem(self):
+        """Elements can be referenced by name, by zaid and by Element instance.
+
+        Note that zaid 1000 addresses natural hydrogen (A=0), while zaid 1001
+        addresses the H-1 isotope (A=1) which is a different composition key.
+        """
+        comp = Composition(atomic=[("H", 0.25), ("O", 0.75)], name=3)
+        assert comp["H"] == 0.25
+        assert comp[1000] == 0.25
+        assert comp[Element("O")] == 0.75
+        with pytest.raises(KeyError):
+            _ = comp["U-235"]
+
+    def test_elements(self):
+        comp = Composition(atomic=[("H", 0.25), ("O", 0.75)], name=3)
+        assert list(comp.elements()) == [Element("H"), Element("O")]
+
+    def test_weight_of_repeated_element(self):
+        """Fractions of repeated elements are accumulated."""
+        comp = Composition(weight=[("H", 0.5), ("H", 0.5)])
+        assert list(comp) == [(Element("H"), 1.0)]
+
     eq_matrix: Final = [
         [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -1487,7 +1545,46 @@ class TestComposition:
         comp = compositions[case_no]
         assert comp.name() == name
         for key, value in expected_kw.items():
-            assert comp.options[key] == value
+            assert comp._extra[key] == value
+
+    def test_option_defaults(self):
+        comp = Composition(atomic=[("H", 1)])
+        for attr in ("nlib", "plib", "pnlib", "elib", "gas", "estep", "cond"):
+            assert getattr(comp, attr) is None
+
+    def test_options(self):
+        comp = Composition(atomic=[("H", 1)], nlib="21c", gas=1)
+        assert comp.nlib == "21c"
+        assert comp.gas == 1
+        comp.plib = "p"
+        comp.pnlib = "pn"
+        comp.elib = "e"
+        comp.estep = 2
+        comp.cond = 3
+        assert (comp.plib, comp.pnlib, comp.elib, comp.estep, comp.cond) == ("p", "pn", "e", 2, 3)
+        comp.nlib = "50c"
+        comp.gas = 0
+        comp.plib = None
+        comp.pnlib = None
+        comp.elib = None
+        comp.estep = None
+        comp.cond = None
+        assert (comp.nlib, comp.gas) == ("50c", 0)
+        assert (comp.plib, comp.pnlib, comp.elib, comp.estep, comp.cond) == (None,) * 5
+
+    def test_state_propagation(self):
+        comp = Composition(atomic=[("H", 1)], name=1, nlib="21c", gas=1, lib="x", comment=["c"])
+        assert comp._extra == {"lib": "x"}
+        for derived in (comp.copy(), comp.expand()):
+            assert derived is not comp
+            assert (derived.nlib, derived.gas) == ("21c", 1)
+            assert derived._extra == {"lib": "x"}
+            assert derived.comment == ["c"]
+        natural = comp.expand().natural()
+        assert natural is not None
+        assert (natural.nlib, natural.gas) == ("21c", 1)
+        assert natural._extra == {"lib": "x"}
+        assert natural.comment == ["c"]
 
     @pytest.mark.parametrize(
         "mix_components, ans_index",
@@ -1672,7 +1769,9 @@ class TestMaterial:
         data = case.copy()
         atomic = data.pop("atomic", ())
         weight = data.pop("weight", ())
-        comp = Composition(atomic=atomic, weight=weight)
+        name = data.pop("name", None)
+        lib = data.pop("lib", None)
+        comp = Composition(atomic=atomic, weight=weight, name=name, lib=lib)
         mat2 = Material(composition=comp, **data)
         assert mat1.composition == comp
         assert mat2.composition == comp
@@ -1825,3 +1924,45 @@ class TestMaterial:
         ans_mat = Material(**expected)
         mix = Material.mixture(*materials, fraction_type=fraction_type)
         assert ans_mat == mix
+
+    def test_extra_kwargs_forwarded_to_composition(self):
+        """Extra keyword arguments are passed to the composition being created."""
+        mat = Material(atomic=[("N", 1)], density=1.251e-3, name=5)
+        assert mat.composition.name() == 5
+
+    def test_extra_kwargs_with_explicit_composition(self):
+        """There is no place to forward extra keyword arguments when the composition is explicit."""
+        comp = Composition(atomic=[("N", 1)])
+        with pytest.raises(
+            TypeError, match="'composition' is specified along with other keyword parameters: name"
+        ):
+            Material(composition=comp, density=1.0, name=5)
+
+    @pytest.mark.parametrize(
+        "kwargs, msg",
+        [({}, "'old_vol' is not specified"), ({"old_vol": 2.0}, "'new_vol' is not specified")],
+    )
+    def test_correct_failures(self, kwargs, msg):
+        mat = Material(atomic=[("N", 1)], density=1.251e-3)
+        with pytest.raises(ValueError, match=msg):
+            mat.correct(**kwargs)
+
+    def test_mixture_of_no_materials(self):
+        with pytest.raises(ValueError, match="At least one material must be specified"):
+            Material.mixture(fraction_type="weight")
+
+    def test_mixture_of_unknown_fraction_type(self):
+        mat = Material(atomic=[("N", 1)], density=1.251e-3)
+        with pytest.raises(ValueError, match="Unknown fraction type"):
+            Material.mixture((mat, 1.0), fraction_type="junk")
+
+    def test_mixture_by_volume(self):
+        """The mix density is the weighted mean, and fractions follow the molar amounts."""
+        comp_h = Composition(atomic=[("H", 1)])
+        comp_o = Composition(atomic=[("O", 1)])
+        density, mix = mixture_by_volume((comp_h, 0.5, 0.5), (comp_o, 2.0, 0.5), _number=7)
+        assert density == pytest.approx(1.25)
+        fractions = dict(mix)
+        assert fractions[Element("H")] == pytest.approx(0.7987255237063993)
+        assert fractions[Element("O")] == pytest.approx(0.20127447629360082)
+        assert mix.name() == 7

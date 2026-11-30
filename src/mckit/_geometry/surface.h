@@ -4,11 +4,9 @@
 #include "box.h"
 #include "common.h"
 #include <array>
+#include <span>
 #include <stddef.h>
 #include <stdint.h>
-
-#define SURFACE_SUCCESS 0
-#define SURFACE_FAILURE -1
 
 #define BOX_PLANE_NUM 6
 
@@ -34,48 +32,83 @@ enum SurfType
     MBOX
 };
 
-/// surface common data
+/// Base class of all surfaces.
+///
+/// The concrete surface type is still available as `type`, because some
+/// algorithms (box tests, caching) need cheap type checks. The geometry
+/// function itself is virtual, so algorithms do not need a type switch.
 struct Surface
 {
-    char type;           ///< surface type
+    explicit Surface(SurfType type) : type(type)
+    {
+    }
+
+    Surface(const Surface &) = delete;
+    Surface &operator=(const Surface &) = delete;
+
+    virtual ~Surface() = default;
+
+    /// Deviation of the point x from the surface.
+    ///
+    /// @param n Space dimension (must be NDIM).
+    /// @param x Point to be checked.
+    /// @param grad Gradient - calculated if not nullptr.
+    virtual double func(unsigned int n, const double *x, double *grad) const = 0;
+
+    SurfType type;       ///< surface type
     uint64_t last_box;   ///< subdivision code of last tested box
     int last_box_result; ///< last test_box result
 };
 
-struct Plane
+struct Plane : Surface
 {
-    Surface base;
+    Plane(std::span<const double, NDIM> norm, double offset);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     std::array<double, NDIM> norm;
     double offset;
 };
 
-struct Sphere
+struct Sphere : Surface
 {
-    Surface base;
+    Sphere(std::span<const double, NDIM> center, double radius);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     std::array<double, NDIM> center;
     double radius;
 };
 
-struct Cylinder
+struct Cylinder : Surface
 {
-    Surface base;
+    Cylinder(std::span<const double, NDIM> point, std::span<const double, NDIM> axis, double radius);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     std::array<double, NDIM> point;
     std::array<double, NDIM> axis;
     double radius;
 };
 
-struct Cone
+struct Cone : Surface
 {
-    Surface base;
+    Cone(std::span<const double, NDIM> apex, std::span<const double, NDIM> axis, double ta, int sheet);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     std::array<double, NDIM> apex;
     std::array<double, NDIM> axis;
     double ta;
     int sheet;
 };
 
-struct Torus
+struct Torus : Surface
 {
-    Surface base;
+    Torus(std::span<const double, NDIM> center, std::span<const double, NDIM> axis, double radius, double a, double b);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     std::array<double, NDIM> center;
     std::array<double, NDIM> axis;
     double radius;
@@ -85,46 +118,41 @@ struct Torus
     std::array<std::array<double, NDIM>, 2> specpts; ///< Special points, if present.
 };
 
-struct GQuadratic
+struct GQuadratic : Surface
 {
-    Surface base;
+    GQuadratic(std::span<const double, NDIM * NDIM> m, std::span<const double, NDIM> v, double k, double factor);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     std::array<double, NDIM * NDIM> m;
     std::array<double, NDIM> v;
     double k;
     double factor;
 };
 
-struct RCC
+/// Right circular cylinder macrobody: a cylinder clipped by two planes.
+struct RCC : Surface
 {
-    Surface base;
+    RCC(Cylinder *cyl, Plane *top, Plane *bot);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     Cylinder *cyl;
     Plane *top;
     Plane *bot;
 };
 
-struct BOX
+/// Box macrobody: an intersection of six planes.
+struct BOX : Surface
 {
-    Surface base;
+    explicit BOX(std::span<Plane *, BOX_PLANE_NUM> planes);
+
+    double func(unsigned int n, const double *x, double *grad) const override;
+
     Plane *planes[BOX_PLANE_NUM];
 };
 
 // Methods //
-
-int plane_init(Plane *surf, const double *norm, double offset);
-
-int sphere_init(Sphere *surf, const double *center, double radius);
-
-int cylinder_init(Cylinder *surf, const double *point, const double *axis, double radius);
-
-int cone_init(Cone *surf, const double *apex, const double *axis, double ta, int sheet);
-
-int torus_init(Torus *surf, const double *center, const double *axis, double radius, double a, double b);
-
-int gq_init(GQuadratic *surf, const double *m, const double *v, double k, double factor);
-
-int RCC_init(RCC *surf, Cylinder *cyl, Plane *top, Plane *bot);
-
-int BOX_init(BOX *surf, Plane **planes);
 
 /**
  * Interface to all surface functions. Decides, which function to apply.

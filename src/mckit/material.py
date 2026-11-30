@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-from typing import Any, Literal, Union, cast
+from typing import TYPE_CHECKING, Any, Literal, Union, cast
 
 import importlib.resources as rs
 import math
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import reduce
 from operator import xor
 
-# noinspection PyPackageRequirements
 import numpy as np
 
-from .card import Card
+from .card import CARD_SLOTS, Card
+
+if TYPE_CHECKING:
+    from mckit.utils.named import Name
 
 __all__ = ["AVOGADRO", "Composition", "Element", "Material"]
 
@@ -58,19 +60,61 @@ class Composition(Card):
     _tolerance = 1.0e-3
     """Relative composition element concentration equality tolerance."""
 
+    __slots__ = (
+        *CARD_SLOTS,
+        "_composition",
+        "_molar_mass",
+        "_nlib",
+        "_plib",
+        "_pnlib",
+        "_elib",
+        "_gas",
+        "_estep",
+        "_cond",
+    )
+
     # TODO dvp: are there specs using both atomic and weight definitions?
+    # noinspection shadowing-names
     def __init__(
-        self, atomic: TFractions | None = None, weight: TFractions | None = None, **options: Any
-    ):
+        self,
+        atomic: TFractions | None = None,
+        weight: TFractions | None = None,
+        name: Name | int | None = None,
+        *,
+        nlib: str | None = None,
+        plib: str | None = None,
+        pnlib: str | None = None,
+        elib: str | None = None,
+        gas: int | None = None,
+        estep: int | None = None,
+        cond: int | None = None,
+        **extra: Any,
+    ) -> None:
         """Initialize a Composition.
 
         Args:
             atomic: list of tuples representing atomic fractions [(element, fraction)...]
                     The elements can be specified as `int` zid, `str` name or `Element` object.
             weight: the list for weight fractions, the content is same as `atomic`
-            options: Dictionary of composition options.
+            name: the optional name of the composition, e.g. material number.
+            nlib: the neutron data library, like '21c'.
+            plib: the photon data library.
+            pnlib: the coupled neutron-photon data library.
+            elib: the electron data library.
+            gas: the MCNP GAS option (estep and cond are the other MCNP material switches).
+            estep: the MCNP ESTEP option.
+            cond: the MCNP COND option.
+            extra: Rare arbitrary data (see `Card`).
         """
-        Card.__init__(self, **options)
+        card_kwargs = Card._split_options(extra)
+        Card.__init__(self, name, **card_kwargs, **extra)
+        self._nlib = nlib
+        self._plib = plib
+        self._pnlib = pnlib
+        self._elib = elib
+        self._gas = gas
+        self._estep = estep
+        self._cond = cond
         self._composition: dict[Element, float] = {}
         elem_w = []
         frac_w = []
@@ -118,7 +162,19 @@ class Composition(Card):
 
     def copy(self) -> Composition:
         """Create full copy of self."""
-        return Composition(atomic=cast(TFractions, self._composition.items()), **self.options)
+        return Composition(
+            atomic=cast(TFractions, self._composition.items()),
+            name=self._name,
+            nlib=self._nlib,
+            plib=self._plib,
+            pnlib=self._pnlib,
+            elib=self._elib,
+            gas=self._gas,
+            estep=self._estep,
+            cond=self._cond,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, Composition):
@@ -229,6 +285,69 @@ class Composition(Card):
         """Gets composition's effective molar mass [g / mol]."""
         return self._molar_mass
 
+    @property
+    def nlib(self) -> str | None:
+        """The neutron data library, like '21c'."""
+        return self._nlib
+
+    @nlib.setter
+    def nlib(self, value: str | None) -> None:
+        self._nlib = value
+
+    @property
+    def plib(self) -> str | None:
+        """The photon data library."""
+        return self._plib
+
+    @plib.setter
+    def plib(self, value: str | None) -> None:
+        self._plib = value
+
+    @property
+    def pnlib(self) -> str | None:
+        """The coupled neutron-photon data library."""
+        return self._pnlib
+
+    @pnlib.setter
+    def pnlib(self, value: str | None) -> None:
+        self._pnlib = value
+
+    @property
+    def elib(self) -> str | None:
+        """The electron data library."""
+        return self._elib
+
+    @elib.setter
+    def elib(self, value: str | None) -> None:
+        self._elib = value
+
+    @property
+    def gas(self) -> int | None:
+        """The MCNP GAS option."""
+        return self._gas
+
+    @gas.setter
+    def gas(self, value: int | None) -> None:
+        self._gas = value
+
+    @property
+    def estep(self) -> int | None:
+        """The MCNP ESTEP option."""
+        return self._estep
+
+    @estep.setter
+    def estep(self, value: int | None) -> None:
+        self._estep = value
+
+    @property
+    def cond(self) -> int | None:
+        """The MCNP COND option."""
+        return self._cond
+
+    @cond.setter
+    def cond(self, value: int | None) -> None:
+        self._cond = value
+
     def expand(self) -> Composition:
         """Expands elements with natural abundances into detailed isotope composition.
 
@@ -247,7 +366,19 @@ class Composition(Card):
                 composition[_isotope] += concentration * frac
         if already:
             return self
-        return Composition(atomic=composition.items(), **self.options)
+        return Composition(
+            atomic=composition.items(),
+            name=self._name,
+            nlib=self._nlib,
+            plib=self._plib,
+            pnlib=self._pnlib,
+            elib=self._elib,
+            gas=self._gas,
+            estep=self._estep,
+            cond=self._cond,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
     def natural(self, tolerance: float = 1.0e-8) -> Composition | None:
         """Tries to replace detailed isotope composition by natural elements.
@@ -296,7 +427,19 @@ class Composition(Card):
             composition[elem] = tot_frac
             if frac_0:
                 composition[elem] += frac_0
-        return Composition(atomic=cast(TFractions, composition.items()), **self.options)
+        return Composition(
+            atomic=cast(TFractions, composition.items()),
+            name=self._name,
+            nlib=self._nlib,
+            plib=self._plib,
+            pnlib=self._pnlib,
+            elib=self._elib,
+            gas=self._gas,
+            estep=self._estep,
+            cond=self._cond,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
     def elements(self) -> Iterable[Element]:
         """Gets iterator over composition's elements."""
@@ -347,13 +490,13 @@ def mixture_by_volume(
     total_moles = moles.sum()
     atomic_fractions = moles / total_moles
     mix = Composition.mixture(*zip(compositions, atomic_fractions, strict=False))
-    mix.options["name"] = _number
+    mix._name = _number
     density = sum(density * volume_fraction for _, density, volume_fraction in fractions_spec)
     return density, mix
 
 
 class Material:
-    """Represents material - association Body -> Composition, with specfic density.
+    """Represents material - association Body -> Composition, with specific density.
 
     If only one of `weight` or `atomic` parameters is specified, then
     there's no need to normalize the Material.
@@ -361,27 +504,28 @@ class Material:
     Parameters
     ----------
         atomic
-            Atomic fractions. New composition will be created.
+            ... Atomic fractions. New composition will be created.
         weight
-            Weight fractions of isotopes. In this case, density or concentration must present.
+            ... Weight fractions of isotopes. In this case, density or concentration must present.
         composition
-            Composition instance. If it is specified, then this composition will be
+            ... Composition instance. If it is specified, then this composition will be
             used. Neither atomic nor weight must be present.
         density
-            Density of the material (g/cc). It is incompatible with concentration
+            ... Density of the material (g/cc). It is incompatible with concentration
             parameter.
         concentration
             Sets the atomic concentration (1 / cc). It is incompatible with density
             parameter.
-        options
-            Extra options.
+        extra
+            Keyword arguments for the composition created from `atomic` or `weight`.
+            It is an error to specify them together with an explicit `composition`.
 
     Properties
     ----------
         density
-            Density of the material [g/cc].
+            ... of the material [g/cc].
         concentration
-            Concentration of the material [atoms/cc].
+            ... of the material [atoms/cc].
         composition
             Material's composition.
         molar_mass
@@ -398,7 +542,7 @@ class Material:
         composition: Composition | None = None,
         density: float | None = None,
         concentration: float | None = None,
-        **options,
+        **extra,
     ):
         # Attributes: _n - atomic density (concentration)
         if isinstance(composition, Composition):
@@ -406,9 +550,14 @@ class Material:
                 raise ValueError(
                     "'composition is specified along with 'atomic' or 'weight' parameters."
                 )
+            if extra:
+                raise TypeError(
+                    "'composition' is specified along with other keyword parameters: "
+                    + ", ".join(extra)
+                )
             self._composition = composition
         elif weight or atomic:
-            self._composition = Composition(atomic=atomic, weight=weight, **options)
+            self._composition = Composition(atomic=atomic, weight=weight, **extra)
         else:
             raise ValueError(
                 "Neither 'composition', nor 'atomic' or 'weight' parameters are specified."
@@ -423,23 +572,15 @@ class Material:
                 raise ValueError("Both concentration and density are specified")
             self._n = concentration
 
-        self._options = options
-
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Material):
+            return False
         if not math.isclose(self._n, other.concentration, rel_tol=self._tolerance):
             return False
         return self._composition == other.composition
 
     def __hash__(self):
         return hash(self._composition)
-
-    def __getitem__(self, key: str) -> Any:
-        """Gets specific option.
-
-        Args:
-            key: an option name
-        """
-        return self._options[key]
 
     @property
     def density(self):
@@ -490,7 +631,6 @@ class Material:
         return Material(
             composition=self._composition,
             concentration=self._n * factor,
-            **self._options,
         )
 
     @staticmethod
@@ -506,14 +646,17 @@ class Material:
         the effect of compression is taking place. But for weight and atomic fractions
         normalization will be done anyway.
 
-        Args:
-            materials: An Iterable of pairs material-fraction. material must be a Material class
-                instance because for mixture not only composition but density is
-                important.
-            fraction_type: Indicate how fraction should be interpreted.
-                'weight' - weight fractions (default);
-                'volume' - volume fractions;
-                'atomic' - atomic fractions.
+        Parameters
+        ----------
+        materials
+            An Iterable of pairs material-fraction. material must be a Material class
+            instance because for mixture not only composition but density is
+            important.
+        fraction_type
+            Indicate how fraction should be interpreted.
+            'weight' - weight fractions (default);
+            'volume' - volume fractions;
+            'atomic' - atomic fractions.
 
         Returns
         -------
@@ -521,6 +664,19 @@ class Material:
         """
         if not materials:
             raise ValueError("At least one material must be specified.")
+        fun, norm = Material._define_mixture_method_and_norm(fraction_type, materials)
+
+        factor = sum([fun(m, _f) for m, _f in materials])
+        compositions = [(m.composition, fun(m, _f) / factor) for m, _f in materials]
+        new_comp = Composition.mixture(*compositions)
+
+        return Material(composition=new_comp, concentration=factor / norm)
+
+    @staticmethod
+    def _define_mixture_method_and_norm(
+        fraction_type: Literal["weight", "volume", "atomic"],
+        materials: tuple[tuple[Material, float | int], ...],
+    ) -> tuple[Callable[[Material, float], float], float]:
         if fraction_type == "weight":
 
             def fun(m, _f):
@@ -540,13 +696,9 @@ class Material:
 
             norm = sum(fun(m, _f) / m.concentration for m, _f in materials)
         else:
-            raise ValueError("Unknown fraction type")
+            raise ValueError(f"Unknown fraction type '{fraction_type}'.")
 
-        factor = sum([fun(m, _f) for m, _f in materials])
-        compositions = [(m.composition, fun(m, _f) / factor) for m, _f in materials]
-        new_comp = Composition.mixture(*compositions)
-
-        return Material(composition=new_comp, concentration=factor / norm)
+        return fun, norm
 
 
 # noinspection PyPep8Naming
@@ -612,7 +764,7 @@ class Element:
     def __hash__(self) -> int:
         return self._charge * (self._mass_number + 1) * (self._isomer + 1)
 
-    def __eq__(self, other) -> bool:
+    def __eq__(self, other: object) -> bool:
         if not isinstance(other, Element):
             return False
         return (
@@ -727,6 +879,7 @@ class Element:
             result[self] = 1.0
         elif self._mass_number == 0:
             for at_num, frac in _NATURAL_ABUNDANCE[self._charge].items():
+                # TODO @dvp: do we need this back conversion to string? Why not to use integer ZAI on element init?
                 elem_name = f"{self._charge:d}{at_num:03d}"
                 result[Element(elem_name, lib=self._lib)] = frac
         return result

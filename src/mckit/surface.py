@@ -1,20 +1,20 @@
 """Surface methods."""
 
+# pyright: reportMissingModuleSource=false
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from abc import abstractmethod
 from collections.abc import Callable
 
-# noinspection PyPackageRequirements
 import numpy as np
 
 import mckit
 
-from mckit.box import GLOBAL_BOX
 
-# noinspection PyUnresolvedReferences,PyPackageRequirements
+# noinspection PyUnresolvedReferences
 from mckit.geometry import BOX as _BOX
 from mckit.geometry import EX, EY, EZ, ORIGIN
 from mckit.geometry import RCC as _RCC
@@ -26,13 +26,11 @@ from mckit.geometry import Sphere as _Sphere
 from mckit.geometry import Torus as _Torus
 
 from . import constants
-from .card import Card
-from .constants import DROP_OPTIONS
+from .card import CARD_SLOTS, Card
 from .printer import pretty_float
 from .transformation import Transformation
 from .utils import (
     are_equal,
-    filter_dict,
     round_array,
     round_scalar,
     significant_array,
@@ -41,12 +39,21 @@ from .utils import (
 from .utils.tolerance import DEFAULT_TOLERANCE_ESTIMATOR, FLOAT_TOLERANCE, MaybeClose
 
 if TYPE_CHECKING:
+    import numpy.typing as npt
+
     from numpy.typing import ArrayLike
 
     from mckit.types import NPFloatArray
+    from mckit.utils.named import Name
 
 
-# noinspection PyUnresolvedReferences,PyPackageRequirements
+SURFACE_SLOTS = (*CARD_SLOTS, "_transformation", "_modifier")
+"""Slots for the surface-level attributes, to be declared by the surface classes.
+
+`Surface` itself must stay dict-based (see `Card` docstring),
+so the surface classes shadow the surface-level attributes with their own slots.
+"""
+
 __all__ = [
     "BOX",
     "EX",
@@ -54,6 +61,7 @@ __all__ = [
     "EZ",
     "ORIGIN",
     "RCC",
+    "SURFACE_SLOTS",
     "Cone",
     "Cylinder",
     "GQuadratic",
@@ -66,7 +74,7 @@ __all__ = [
 
 
 # noinspection PyPep8Naming
-def create_surface(kind: str, *_params: float, **options) -> Surface | None:
+def create_surface(kind: str, *_params: float, modifier: str | None = None, **options) -> Surface:
     """Create new surface.
 
     Parameters
@@ -75,10 +83,11 @@ def create_surface(kind: str, *_params: float, **options) -> Surface | None:
         Surface kind designator. See MCNP manual.
     _params
         List of surface parameters.
-    options
-        Dictionary of surface's options.
-        In particular, transform  - transformation instance
-        to be applied to the surface being created.
+    modifier
+        Surface modifier, like '*' or '+'.
+    Keyword arguments
+        The surface options; in particular, transform - transformation
+        instance to be applied to the surface being created.
 
     Returns
     -------
@@ -99,7 +108,7 @@ def create_surface(kind: str, *_params: float, **options) -> Surface | None:
         axis = EZ
     else:
         axis = None
-    surface = _create_surface_by_spec(axis, kind, options, params)
+    surface = _create_surface_by_spec(axis, kind, options, params, modifier)
 
     if surface:
         return surface
@@ -109,99 +118,103 @@ def create_surface(kind: str, *_params: float, **options) -> Surface | None:
         msg = f"Cannot define axis for surface {kind}"
         raise ValueError(msg)
 
-    # TODO @dvp: test and document the following code
-    # TODO @dvp: define use cases in MCNP manual and tests
-    # TODO @dvp: why kind is not used in the following code?
+    # @dvp: is this code to create some sketch models?
     if len(params) == 2:
-        return Plane(axis, -params[0], **options)  # TODO @dvp: check what is params[1] here?
+        return Plane(
+            axis, -params[0], modifier=modifier, **options
+        )  # TODO @dvp: check what is params[1] here?
     if len(params) == 4:
         # TODO: Use special classes instead of GQ
         h1, r1, h2, r2 = params
         if abs(h2 - h1) < constants.RESOLUTION * max(abs(h1), abs(h2)):
-            return Plane(axis, -0.5 * (h1 + h2), **options)
+            return Plane(axis, -0.5 * (h1 + h2), modifier=modifier, **options)
         if abs(r2 - r1) < constants.RESOLUTION * max(abs(r2), abs(r1)):
             R = 0.5 * (abs(r1) + abs(r2))
-            return Cylinder(np.array([0, 0, 0], dtype=float), axis, R, **options)
+            return Cylinder(np.array([0, 0, 0], dtype=float), axis, R, modifier=modifier, **options)
         if r1 * r2 < 0:
             msg = "Points must belong to the one sheet."
             raise ValueError(msg)
         h0 = (abs(r1) * h2 - abs(r2) * h1) / (abs(r1) - abs(r2))
         t2 = ((r1 - r2) / (h1 - h2)) ** 2
         s = round((h1 - h0) / abs(h1 - h0))
-        return Cone(axis * h0, axis, t2, sheet=s, **options)
+        return Cone(axis * h0, axis, t2, sheet=s, modifier=modifier, **options)
     # TODO: Implement creation of surface by 3 points.
     raise NotImplementedError
 
 
-def _create_surface_by_spec(axis, kind, options, params) -> Surface | None:  # noqa: PLR0911
+def _create_surface_by_spec(  # noqa: PLR0911
+    axis, kind, options, params, modifier: str | None = None
+) -> Surface | None:
     # -------- Plane -------------------
     if kind[0] == "P":
-        return _create_plane(axis, kind, options, params)
+        return _create_plane(axis, kind, options, params, modifier)
     # -------- SQ -------------------
     if kind == "SQ":
-        return _create_sq(options, params)
+        return _create_sq(options, params, modifier)
     # -------- Sphere ------------------
     if kind[0] == "S":
-        return _create_sphere(axis, kind, options, params)
+        return _create_sphere(axis, kind, options, params, modifier)
     # -------- Cylinder ----------------
     if kind[0] == "C":
-        return _create_cylinder(axis, kind, options, params)
+        return _create_cylinder(axis, kind, options, params, modifier)
     # -------- Cone ---------------
     if kind[0] == "K":
-        return _create_cone(axis, kind, options, params)
+        return _create_cone(axis, kind, options, params, modifier)
     # ---------- GQ -----------------
     if kind == "GQ":
-        return _create_gquadratic(options, params)
+        return _create_gquadratic(options, params, modifier)
     # ---------- Torus ---------------------
     if kind[0] == "T":
-        return _create_torus(axis, options, params)
-    # ---------- Macrobodies ---------------
+        return _create_torus(axis, options, params, modifier)
+    # ---------- Macro bodies --------------
     if kind == "RPP":
-        return _create_rpp(options, params)
+        return _create_rpp(options, params, modifier)
     if kind == "BOX":
-        return _create_box(options, params)
+        return _create_box(options, params, modifier)
     if kind == "RCC":
-        return _create_rcc(options, params)
+        return _create_rcc(options, params, modifier)
     return None
 
 
-def _create_rcc(options, params) -> RCC:
+def _create_rcc(options, params, modifier: str | None = None) -> RCC:
     center = params[:3]
     axis = params[3:6]
     radius = params[6]
-    return RCC(center, axis, radius, **options)
+    return RCC(center, axis, radius, modifier=modifier, **options)
 
 
-def _create_box(options, params) -> BOX:
+def _create_box(options, params, modifier: str | None = None) -> BOX:
     center = params[:3]
     dir_x = params[3:6]
     dir_y = params[6:9]
     dir_z = params[9:]
-    return BOX(center, dir_x, dir_y, dir_z, **options)
+    return BOX(center, dir_x, dir_y, dir_z, modifier=modifier, **options)
 
 
-def _create_rpp(options, params) -> BOX:
+def _create_rpp(options, params, modifier: str | None = None) -> BOX:
     x_min, x_max, y_min, y_max, z_min, z_max = params
     center = [x_min, y_min, z_min]
     dir_x = [x_max - x_min, 0, 0]
     dir_y = [0, y_max - y_min, 0]
     dir_z = [0, 0, z_max - z_min]
-    return BOX(center, dir_x, dir_y, dir_z, **options)
+    return BOX(center, dir_x, dir_y, dir_z, modifier=modifier, **options)
 
 
-def _create_torus(axis: ArrayLike, options: dict[str, Any], params: list[float]) -> Torus:
+def _create_torus(
+    axis: ArrayLike, options: dict[str, Any], params: list[float], modifier: str | None = None
+) -> Torus:
     x0, y0, z0, R, a, b = params
-    return Torus([x0, y0, z0], axis, R, a, b, **options)
+    return Torus([x0, y0, z0], axis, R, a, b, modifier=modifier, **options)
 
 
-def _create_gquadratic(options, params) -> GQuadratic:
+def _create_gquadratic(options, params, modifier: str | None = None) -> GQuadratic:
     A, B, C, D, E, F, G, H, J, k = params
     m = np.array([[A, 0.5 * D, 0.5 * F], [0.5 * D, B, 0.5 * E], [0.5 * F, 0.5 * E, C]])
     v = np.array([G, H, J])
-    return GQuadratic(m, v, k, **options)
+    return GQuadratic(m, v, k, modifier=modifier, **options)
 
 
-def _create_cone(axis, kind, options, params) -> Cone:
+def _create_cone(axis, kind, options, params, modifier: str | None = None) -> Cone:
     if kind[1] == "/":
         r0 = np.array(params[:3], dtype=float)
         ta = params[3]
@@ -209,10 +222,10 @@ def _create_cone(axis, kind, options, params) -> Cone:
         r0 = params[0] * axis
         ta = params[1]
     sheet = 0 if len(params) % 2 == 0 else int(params[-1])
-    return Cone(r0, axis, ta, sheet, **options)
+    return Cone(r0, axis, ta, sheet, modifier=modifier, **options)
 
 
-def _create_cylinder(axis, kind, options, params) -> Cylinder:
+def _create_cylinder(axis, kind, options, params, modifier: str | None = None) -> Cylinder:
     A = 1 - axis
     if kind[1] == "/":
         Ax, Az = np.dot(A, EX), np.dot(A, EZ)
@@ -220,10 +233,10 @@ def _create_cylinder(axis, kind, options, params) -> Cylinder:
     else:
         r0 = ORIGIN
     R = params[-1]
-    return Cylinder(r0, axis, R, **options)
+    return Cylinder(r0, axis, R, modifier=modifier, **options)
 
 
-def _create_sphere(axis, kind, options, params) -> Sphere:
+def _create_sphere(axis, kind, options, params, modifier: str | None = None) -> Sphere:
     if kind == "S":
         r0 = np.array(params[:3])
     elif kind == "SO":
@@ -231,15 +244,17 @@ def _create_sphere(axis, kind, options, params) -> Sphere:
     else:
         r0 = axis * params[0]
     R = params[-1]
-    return Sphere(r0, R, **options)
+    return Sphere(r0, R, modifier=modifier, **options)
 
 
-def _create_sq(options: dict[str, Any], params: NPFloatArray) -> GQuadratic:
+def _create_sq(
+    options: dict[str, Any], params: NPFloatArray, modifier: str | None = None
+) -> GQuadratic:
     A, B, C, D, E, F, G, x0, y0, z0 = params
     m = np.diag([A, B, C])
-    v = 2 * np.array([D - A * x0, E - B * y0, F - C * z0])
+    v = 2 * np.array([D - A * x0, E - B * y0, F - C * z0], dtype=np.float64)
     k = A * x0**2 + B * y0**2 + C * z0**2 - 2 * (D * x0 + E * y0 + F * z0) + G
-    return GQuadratic(m, v, k, **options)
+    return GQuadratic(m, v, k, modifier=modifier, **options)
 
 
 def _create_plane(
@@ -247,46 +262,11 @@ def _create_plane(
     kind: str,
     options: dict[str, Any],
     params: NPFloatArray,
+    modifier: str | None = None,
 ) -> Plane:
     if len(kind) == 2:
-        return Plane(axis, -params[0], **options)
-    return Plane(params[:3], -params[3], **options)
-
-
-def create_replace_dictionary(
-    surfaces: set[Surface],
-    unique: set[Surface] | None = None,
-    box=GLOBAL_BOX,
-    tol: float = 1.0e-10,
-) -> dict[Surface, tuple[Surface, int]]:
-    """Creates surface replace dictionary for equal surfaces removing.
-
-    Args:
-        surfaces : A set of surfaces to be checked.
-        unique:  A set of surfaces that are assumed to be unique. If not None, then
-                `surfaces` are checked for coincidence with one of them.
-        box : Box
-            A box, which is used for comparison.
-        tol : float
-            Tolerance
-
-    Returns
-    -------
-        A replacement dictionary. surface -> (replace_surface, sense). Sense is +1
-        if surfaces have the same direction of normals. -1 otherwise.
-    """
-    replace = {}
-    unique_surfaces = set() if unique is None else unique
-    for s in surfaces:
-        for us in unique_surfaces:
-            # noinspection PyUnresolvedReferences
-            t = s.equals(us, box=box, tol=tol)  # type: ignore[attr-defined]
-            if t != 0:
-                replace[s] = (us, t)
-                break
-        else:
-            unique_surfaces.add(s)
-    return replace
+        return Plane(axis, -params[0], modifier=modifier, **options)
+    return Plane(params[:3], -params[3], modifier=modifier, **options)
 
 
 class Surface(Card, MaybeClose):
@@ -304,21 +284,65 @@ class Surface(Card, MaybeClose):
             Gets projection of point p on the surface.
     """
 
-    def __init__(self, **options) -> None:
+    __slots__ = ()
+
+    def __init__(
+        self,
+        name: Name | int | None = None,
+        *,
+        transformation: Transformation | None = None,
+        modifier: str | None = None,
+        **extra: Any,
+    ) -> None:
         """Create :class:`Surface` with the options.
 
-        Args:
-            options: kwargs - properties for the `Surface` card.
+        Parameters
+        ----------
+        name
+            ... of the `Surface` card, if any.
+
+        transformation
+            ... attached to the surface after its construction.
+
+        modifier
+            Surface modifier, like '*' or '+'.
+
+        extra
+            Rare arbitrary data (see `Card`).
         """
-        Card.__init__(self, **options)
+        card_kwargs = Card._split_options(extra)
+        Card.__init__(self, name, **card_kwargs, **extra)
+        self._transformation: Transformation | None = transformation
+        self._modifier: str | None = modifier
 
     @abstractmethod
     def copy(self) -> Surface:
-        pass
+        pass  # pragma: no cover - abstract scaffolding
 
     @property
     def transformation(self) -> Transformation | None:
-        return cast(Transformation | None, self.options.get("transform", None))
+        """The transformation, attached to this surface after its construction.
+
+        Transformations, passed to surface constructors, are applied to
+        the geometry immediately and are not stored here.
+        In the future, transformations won't be applied on surface initialization,
+        but stored here and kept intact until a cell, referring to the surface,
+        is modified.
+        """
+        return self._transformation
+
+    @transformation.setter
+    def transformation(self, tr: Transformation | None) -> None:
+        self._transformation = tr
+
+    @property
+    def modifier(self) -> str | None:
+        """Surface modifier, like '*' or '+'."""
+        return self._modifier
+
+    @modifier.setter
+    def modifier(self, value: str | None) -> None:
+        self._modifier = value
 
     @abstractmethod
     def apply_transformation(self) -> Surface:
@@ -340,8 +364,10 @@ class Surface(Card, MaybeClose):
     def transform(self, tr: Transformation) -> Surface:
         """Applies transformation to this surface.
 
-        Args:
-            tr: Transformation to be applied.
+        Parameters
+        ----------
+        tr
+            Transformation instance to be applied.
 
         Returns
         -------
@@ -362,7 +388,7 @@ class Surface(Card, MaybeClose):
 
     def mcnp_words(self, pretty: bool = False) -> list[str]:
         words = []
-        mod = self.options.get("modifier", None)
+        mod = self.modifier
         if mod:
             words.append(mod)
         words.append(str(self.name()))
@@ -370,15 +396,17 @@ class Surface(Card, MaybeClose):
         # TODO dvp: add transformations processing in Universe.
         return words
 
-    def clean_options(self) -> dict[str, Any]:
-        result: dict[str, Any] = filter_dict(self.options, DROP_OPTIONS)
-        return result
-
     def __getstate__(self):
-        return self.options
+        card_kwargs = self._card_options()
+        if self._extra:
+            card_kwargs.update(self._extra)
+        return self._name, card_kwargs, self._transformation, self._modifier
 
     def __setstate__(self, state):
-        self.options = state
+        name, card_kwargs, transformation, modifier = state
+        Surface.__init__(
+            self, name, transformation=transformation, modifier=modifier, **card_kwargs
+        )
 
 
 def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
@@ -391,12 +419,18 @@ def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
     return v, False
 
 
-# noinspection PyProtectedMember
 class RCC(Surface, _RCC):
+    __slots__ = (*SURFACE_SLOTS, "_hash")
+
     def __init__(self, center, direction, radius, **options):
         center = np.array(center)
         direction = np.array(direction)
         opt_surf = options.copy()
+        # TODO @dvp: assigning the names 1,2,3 to the surfaces looks like solution for a protype.
+        #    we'd better to keep these surfaces anonymous and assign the names on output, when necessary.
+        #    Necessary cases:
+        #      1) if the RCC is intersected with some other shape
+        #      2) find other cases
         opt_surf["name"] = 1
         norm = np.array(direction) / np.linalg.norm(direction)
         cyl = Cylinder(center, norm, radius, **opt_surf).apply_transformation()
@@ -488,12 +522,23 @@ class RCC(Surface, _RCC):
 
     def copy(self):
         center, direction, radius = self.get_params()
-        return RCC(center, direction, radius, **self.options)
+        return RCC(
+            center,
+            direction,
+            radius,
+            name=self._name,
+            transform=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
 
 # noinspection PyProtectedMember
 class BOX(Surface, _BOX):
     """Macrobody BOX surface."""
+
+    __slots__ = (*SURFACE_SLOTS, "_hash")
 
     def __init__(self, center, dir_x, dir_y, dir_z, **options):
         dir_x = np.array(dir_x)
@@ -561,7 +606,7 @@ class BOX(Surface, _BOX):
         return args_this == args_other
 
     @staticmethod
-    def _get_plane_intersection(s1, s2, s3) -> NDArray[np.float64]:
+    def _get_plane_intersection(s1, s2, s3) -> npt.NDArray[np.float64]:
         matrix = np.zeros((3, 3))
         matrix[0, :] = -s1._v
         matrix[1, :] = -s2._v
@@ -625,20 +670,33 @@ class BOX(Surface, _BOX):
 
     def copy(self):
         center, dir_x, dir_y, dir_z = self.get_params()
-        return BOX(center, dir_x, dir_y, dir_z, **self.options)
+        return BOX(
+            center,
+            dir_x,
+            dir_y,
+            dir_z,
+            name=self._name,
+            transform=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
 
 class Plane(Surface, _Plane):
     """Plane surface class.
 
-    Args:
-        normal: The normal to the plane being created.
-        offset: Free term.
-        options:  Dictionary of surface's options. Possible values:
-                  transform = transformation to be applied to this plane.
+    Parameters
+    ----------
+    normal: The normal to the plane being created.
+    offset: Free term.
+    options:  Dictionary of surface's options. Possible values:
+              transform = transformation to be applied to this plane.
     """
 
-    def __init__(self, normal: npt.ArrayLike, offset: float, **options: dict[str, Any]) -> None:
+    __slots__ = (*SURFACE_SLOTS, "_k_digits", "_v_digits")
+
+    def __init__(self, normal: ArrayLike, offset: float, **options: Any) -> None:
         v = np.asarray(normal, dtype=np.float64)
         k = offset
         tr = options.pop("transform", None)
@@ -672,23 +730,36 @@ class Plane(Surface, _Plane):
         )
         k = round_scalar(result._k, k_digits)
         v = round_array(result._v, v_digits)
-        return Plane(v, k, **result.options)
+        return Plane(
+            v,
+            k,
+            name=self._name,
+            modifier=result._modifier,
+            **(result._extra or {}),
+            **result._card_options(),
+        )
 
     def copy(self) -> Plane:
         """Create a copy of self.
 
         Skips Plane.__init__ (directly calls _Plane.__init__) to avoid time-consuming
-        significant digits computation.
+        computation of significant digits .
 
         Returns
         -------
-            New copy of self
+        New copy of self
         """
-        instance = Plane.__new__(Plane, self._v, self._k)
+        instance = Plane.__new__(Plane)
         instance._k_digits = self._k_digits
         instance._v_digits = self._v_digits
-        options = filter_dict(self.options)
-        Surface.__init__(instance, **options)
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         _Plane.__init__(instance, self._v, self._k)
         return instance
 
@@ -697,24 +768,27 @@ class Plane(Surface, _Plane):
         if tr is None:
             return self
         v, k = tr.apply2plane(self._v, self._k)
-        options = self.clean_options()
-        return Plane(v, k, **options)
+        return Plane(v, k, name=self._name, modifier=self._modifier, **(self._extra or {}))
 
     def transform(self, tr: Transformation) -> Plane:
         if tr is None:
             return self
         tr = self.combine_transformations(tr)
-        options = self.clean_options()
-        options["transform"] = tr
-        return Plane(self._v, self._k, **options)
+        return Plane(
+            self._v,
+            self._k,
+            name=self._name,
+            transform=tr,
+            modifier=self._modifier,
+            **(self._extra or {}),
+        )
 
     def reverse(self):
         """Gets the surface with reversed normal."""
-        instance = Plane.__new__(Plane, -self._v, -self._k)
+        instance = Plane.__new__(Plane)
         instance._k_digits = self._k_digits
         instance._v_digits = self._v_digits
-        options = self.clean_options()
-        Surface.__init__(instance, **options)
+        Surface.__init__(instance, self._name, modifier=self._modifier, **(self._extra or {}))
         _Plane.__init__(instance, -self._v, -self._k)
         return instance
 
@@ -729,7 +803,7 @@ class Plane(Surface, _Plane):
             words.append("PZ")
         else:
             words.append("P")
-            for v, p in zip(_v, self._v_digits, strict=False):
+            for v, p in zip(_v.tolist(), self._v_digits.tolist(), strict=False):
                 words.append(" ")
                 words.append(pretty_float(v, p))
         words.append(" ")
@@ -770,11 +844,14 @@ class Plane(Surface, _Plane):
         return self._v, self._k, Surface.__getstate__(self)
 
     def __setstate__(self, state):
-        v, k, options = state
-        self.__init__(v, k, **options)
+        v, k, surf_state = state
+        name, card_kwargs, transformation, modifier = surf_state
+        self.__init__(
+            v, k, name=name, transformation=transformation, modifier=modifier, **card_kwargs
+        )
 
     def __repr__(self):
-        return f"Plane({self._v}, {self._k}, {self.options or ''})"
+        return f"Plane({self._v}, {self._k}, {self._extra or ''})"
 
     def _get_k(self):
         return round_scalar(self._k, self._k_digits)
@@ -799,9 +876,9 @@ class Sphere(Surface, _Sphere):
                              created. Transformation instance.
     """
 
-    def __init__(
-        self, center: npt.NDArray[float], radius: float, **options: dict[str, Any]
-    ) -> None:
+    __slots__ = (*SURFACE_SLOTS, "_center_digits", "_radius_digits")
+
+    def __init__(self, center: npt.NDArray[np.float64], radius: float, **options: Any) -> None:
         tr: Transformation | None = options.pop("transform", None)
         center = tr.apply2point(center) if tr else np.asarray(center, dtype=float)
         radius = float(radius)
@@ -818,14 +895,24 @@ class Sphere(Surface, _Sphere):
         return self._center, self._radius, Surface.__getstate__(self)
 
     def __setstate__(self, state):
-        c, r, options = state
-        self.__init__(c, r, **options)
+        c, r, surf_state = state
+        name, card_kwargs, transformation, modifier = surf_state
+        self.__init__(
+            c, r, name=name, transformation=transformation, modifier=modifier, **card_kwargs
+        )
 
     def copy(self):
-        instance = Sphere.__new__(Sphere, self._center, self._radius)
+        instance = Sphere.__new__(Sphere)
         instance._center_digits = self._center_digits
         instance._radius_digits = self._radius_digits
-        Surface.__init__(instance, **self.options)
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         _Sphere.__init__(instance, self._center, self._radius)
         return instance
 
@@ -844,11 +931,11 @@ class Sphere(Surface, _Sphere):
         return self._get_radius() == other._get_radius()
 
     def __repr__(self):
-        return f"Sphere({self._center}, {self._radius}, {self.options or ''})"
+        return f"Sphere({self._center}, {self._radius}, {self._extra or ''})"
 
     def is_close_to(
         self,
-        other: Sphere,
+        other: Surface,
         estimator: Callable[[Any, Any], bool] = DEFAULT_TOLERANCE_ESTIMATOR,
     ) -> bool:
         if self is other:
@@ -874,16 +961,18 @@ class Sphere(Surface, _Sphere):
             resolution=constants.FLOAT_TOLERANCE,
         )
         radius = round_scalar(temp._radius, radius_digits)
-        options = temp.clean_options()
-        return Sphere(center, radius, transform=None, **options)
+        return Sphere(
+            center, radius, name=temp._name, modifier=temp._modifier, **(temp._extra or {})
+        )
 
     def apply_transformation(self) -> Sphere:
         tr = self.transformation
         if tr is None:
             return self
         center = tr.apply2point(self._center)
-        options = self.clean_options()
-        return Sphere(center, self._radius, transform=None, **options)
+        return Sphere(
+            center, self._radius, name=self._name, modifier=self._modifier, **(self._extra or {})
+        )
 
     def _get_center(self):
         return round_array(self._center, self._center_digits)
@@ -892,7 +981,15 @@ class Sphere(Surface, _Sphere):
         return round_scalar(self._radius, self._radius_digits)
 
     def transform(self, tr):
-        return Sphere(self._center, self._radius, transform=tr, **self.options)
+        return Sphere(
+            self._center,
+            self._radius,
+            transform=tr,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
     def mcnp_words(self, pretty: bool = False):
         words = Surface.mcnp_words(self)
@@ -918,7 +1015,7 @@ class Sphere(Surface, _Sphere):
             words.append(pretty_float(v, p))
         else:
             words.append("S")
-            for v, p in zip(self._center, self._center_digits, strict=False):
+            for v, p in zip(self._center.tolist(), self._center_digits.tolist(), strict=False):
                 words.append(" ")
                 words.append(pretty_float(v, p))
         words.append(" ")
@@ -946,12 +1043,14 @@ class Cylinder(Surface, _Cylinder):
                              created. Transformation instance.
     """
 
+    __slots__ = (*SURFACE_SLOTS, "_axis_digits", "_pt_digits", "_radius_digits")
+
     def __init__(
         self,
         pt: ArrayLike,
         axis: ArrayLike,
         radius: float,
-        **options: dict[str, Any],
+        **options: Any,
     ) -> None:
         pt = np.asarray(pt, dtype=np.float64)
         axis = np.asarray(axis, dtype=np.float64)
@@ -979,16 +1078,23 @@ class Cylinder(Surface, _Cylinder):
         _Cylinder.__init__(self, pt, axis, radius)
 
     def copy(self):
-        instance = Cylinder.__new__(Cylinder, self._pt, self._axis, self._radius)
+        instance = Cylinder.__new__(Cylinder)
         instance._axis_digits = self._axis_digits
         instance._pt_digits = self._pt_digits
         instance._radius_digits = self._radius_digits
-        Surface.__init__(instance, **self.options)
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         _Cylinder.__init__(instance, self._pt, self._axis, self._radius)
         return instance
 
     def __repr__(self) -> str:
-        return f"Cylinder({self._pt}, {self._axis}, {self._radius}, {self.options or ''})"
+        return f"Cylinder({self._pt}, {self._axis}, {self._radius}, {self._extra or ''})"
 
     def __hash__(self) -> int:
         result = hash(self._get_radius())
@@ -1018,7 +1124,7 @@ class Cylinder(Surface, _Cylinder):
     ) -> bool:
         if self is other:
             return True
-        if not isinstance(other, Cone):
+        if not isinstance(other, Cylinder):
             return False
         return estimator(
             (self._radius, self._pt, self._axis, self.transformation),
@@ -1035,7 +1141,16 @@ class Cylinder(Surface, _Cylinder):
         return round_scalar(self._radius, self._radius_digits)
 
     def transform(self, tr):
-        return Cylinder(self._pt, self._axis, self._radius, transform=tr, **self.options)
+        return Cylinder(
+            self._pt,
+            self._axis,
+            self._radius,
+            transform=tr,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
     def mcnp_words(self, pretty: bool = False):
         words = Surface.mcnp_words(self)
@@ -1090,7 +1205,16 @@ class Cylinder(Surface, _Cylinder):
             v = np.zeros(3)
             k = -(self._radius**2)
             m, v, k = Transformation(translation=self._pt).apply2gq(m, v, k)
-            return GQuadratic(m, v, k, **self.options).mcnp_repr()
+            return GQuadratic(
+                m,
+                v,
+                k,
+                name=self._name,
+                transform=self._transformation,
+                modifier=self._modifier,
+                **(self._extra or {}),
+                **self._card_options(),
+            ).mcnp_repr()
         words.append(" ")
         v = self._get_radius()
         p = self._radius_digits
@@ -1102,25 +1226,36 @@ class Cylinder(Surface, _Cylinder):
         pt = round_array(temp._pt)
         axis = round_array(temp._axis)
         radius = round_scalar(temp._radius)
-        options = self.clean_options()
-        return Cylinder(pt, axis, radius, transform=None, **options)
+        return Cylinder(
+            pt, axis, radius, name=self._name, modifier=self._modifier, **(self._extra or {})
+        )
 
-    def apply_transformation(self) -> Surface:
+    def apply_transformation(self) -> Cylinder:
         tr = self.transformation
         if tr is None:
             return self
         pt = tr.apply2point(self._pt)
         axis = tr.apply2vector(self._axis)
-        options = self.clean_options()
         # TODO dvp: actually may create Generic Quadratic. Should we use __new__() for this?
-        return Cylinder(pt, axis, self._radius, **options)
+        return Cylinder(
+            pt, axis, self._radius, name=self._name, modifier=self._modifier, **(self._extra or {})
+        )
 
     def __getstate__(self):
         return self._pt, self._axis, self._radius, Surface.__getstate__(self)
 
     def __setstate__(self, state):
-        pt, axis, radius, options = state
-        self.__init__(pt, axis, radius, **options)
+        pt, axis, radius, surf_state = state
+        name, card_kwargs, transformation, modifier = surf_state
+        self.__init__(
+            pt,
+            axis,
+            radius,
+            name=name,
+            transformation=transformation,
+            modifier=modifier,
+            **card_kwargs,
+        )
 
 
 # noinspection PyProtectedMember,PyUnresolvedReferences,DuplicatedCode,PyTypeChecker
@@ -1143,6 +1278,8 @@ class Cone(Surface, _Cone):
                              created. Transformation instance.
     """
 
+    __slots__ = (*SURFACE_SLOTS, "_axis_digits", "_apex_digits", "_t2_digits")
+
     def __init__(
         self,
         apex: npt.NDArray[np.float64],
@@ -1157,8 +1294,8 @@ class Cone(Surface, _Cone):
             axis = tr.apply2vector(axis)
         axis = np.asarray(axis, dtype=float)
         axis /= np.linalg.norm(axis)
-        maxdir = np.argmax(np.abs(axis))
-        if axis[maxdir] < 0:
+        max_dir = np.argmax(np.abs(axis))
+        if axis[max_dir] < 0:
             axis *= -1
             sheet *= -1
         apex = np.asarray(apex, dtype=float)
@@ -1179,8 +1316,15 @@ class Cone(Surface, _Cone):
         apex = tr.apply2point(self._apex)
         axis = tr.apply2vector(self._axis)
         sheet = self._sheet
-        options = self.clean_options()
-        return Cone(apex, axis, self._t2, sheet, **options)
+        return Cone(
+            apex,
+            axis,
+            self._t2,
+            sheet,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+        )
 
     def round(self) -> Cone:
         res = self.apply_transformation()
@@ -1188,28 +1332,46 @@ class Cone(Surface, _Cone):
         axis = round_array(res._axis)
         t2 = round_scalar(self._t2)
         sheet = self._sheet
-        options = self.clean_options()
-        return Cone(apex, axis, t2, sheet, **options)
+        return Cone(
+            apex, axis, t2, sheet, name=self._name, modifier=self._modifier, **(self._extra or {})
+        )
 
     def copy(self):
         t2 = self._t2
-        instance = Cone.__new__(Cone, self._apex, self._axis, t2, self._sheet)
+        instance = Cone.__new__(Cone)
         instance._axis_digits = self._axis_digits
         instance._apex_digits = self._apex_digits
         instance._t2_digits = self._t2_digits
-        Surface.__init__(instance, **self.options)
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         _Cone.__init__(instance, self._apex, self._axis, t2, self._sheet)
         return instance
 
     def __repr__(self):
-        return f"Cone({self._apex}, {self._axis}, {self._t2}, {self._sheet}, {self.options or ''})"
+        return f"Cone({self._apex}, {self._axis}, {self._t2}, {self._sheet}, {self._extra or ''})"
 
     def __getstate__(self):
         return self._apex, self._axis, self._t2, self._sheet, Surface.__getstate__(self)
 
     def __setstate__(self, state):
-        apex, axis, t2, sheet, options = state
-        self.__init__(apex, axis, t2, sheet, **options)
+        apex, axis, t2, sheet, surf_state = state
+        name, card_kwargs, transformation, modifier = surf_state
+        self.__init__(
+            apex,
+            axis,
+            t2,
+            sheet,
+            name=name,
+            transformation=transformation,
+            modifier=modifier,
+            **card_kwargs,
+        )
 
     def __hash__(self):
         result = hash(self._get_t2()) ^ hash(self._sheet)
@@ -1245,7 +1407,17 @@ class Cone(Surface, _Cone):
         return round_scalar(self._t2, self._t2_digits)
 
     def transform(self, tr):
-        cone = Cone(self._apex, self._axis, self._t2, sheet=0, transform=tr, **self.options)
+        cone = Cone(
+            self._apex,
+            self._axis,
+            self._t2,
+            sheet=0,
+            transform=tr,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         if self._sheet != 0:
             plane = Plane(self._axis, -np.dot(self._axis, self._apex), name=1, transform=tr)
             op = "C" if self._sheet == +1 else "S"
@@ -1263,7 +1435,7 @@ class Cone(Surface, _Cone):
                 words.append(pretty_float(v, p))
             else:
                 words.append("K/X")
-                for v, p in zip(self._apex, self._apex_digits, strict=False):
+                for v, p in zip(self._apex.tolist(), self._apex_digits.tolist(), strict=False):
                     words.append(" ")
                     words.append(pretty_float(v, p))
         elif np.all(self._get_axis() == np.array([0.0, 1.0, 0.0])):
@@ -1275,7 +1447,7 @@ class Cone(Surface, _Cone):
                 words.append(pretty_float(v, p))
             else:
                 words.append("K/Y")
-                for v, p in zip(self._apex, self._apex_digits, strict=False):
+                for v, p in zip(self._apex.tolist(), self._apex_digits.tolist(), strict=False):
                     words.append(" ")
                     words.append(pretty_float(v, p))
         elif np.all(self._get_axis() == np.array([0.0, 0.0, 1.0])):
@@ -1287,7 +1459,7 @@ class Cone(Surface, _Cone):
                 words.append(pretty_float(v, p))
             else:
                 words.append("K/Z")
-                for v, p in zip(self._apex, self._apex_digits, strict=False):
+                for v, p in zip(self._apex.tolist(), self._apex_digits.tolist(), strict=False):
                     words.append(" ")
                     words.append(pretty_float(v, p))
         else:
@@ -1303,7 +1475,16 @@ class Cone(Surface, _Cone):
             v = np.zeros(3)
             k = 0
             m, v, k = Transformation(translation=self._apex).apply2gq(m, v, k)
-            return GQuadratic(m, v, k, **self.options).mcnp_words()
+            return GQuadratic(
+                m,
+                v,
+                k,
+                name=self._name,
+                transform=self._transformation,
+                modifier=self._modifier,
+                **(self._extra or {}),
+                **self._card_options(),
+            ).mcnp_words()
         words.append(" ")
         v = self._t2
         p = self._t2_digits
@@ -1346,6 +1527,8 @@ class GQuadratic(Surface, _GQuadratic):
                              created. Transformation instance.
     """
 
+    __slots__ = (*SURFACE_SLOTS, "_m_digits", "_v_digits", "_k_digits")
+
     def __init__(self, m: ArrayLike, v: ArrayLike, k: float, **options):
         m = np.asarray(m, dtype=np.float64)
         v = np.asarray(v, dtype=np.float64)
@@ -1367,11 +1550,18 @@ class GQuadratic(Surface, _GQuadratic):
         _GQuadratic.__init__(self, m, v, k, factor)
 
     def copy(self) -> GQuadratic:
-        instance = GQuadratic.__new__(GQuadratic, self._m, self._v, self._k, self._factor)
+        instance = GQuadratic.__new__(GQuadratic)
         instance._m_digits = self._m_digits
         instance._v_digits = self._v_digits
         instance._k_digits = self._k_digits
-        Surface.__init__(instance, **self.options)
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         _GQuadratic.__init__(instance, self._m, self._v, self._k, self._factor)
         return instance
 
@@ -1407,11 +1597,30 @@ class GQuadratic(Surface, _GQuadratic):
         return self._m, self._v, self._k, Surface.__getstate__(self)
 
     def __setstate__(self, state) -> None:
-        m, v, k, options = state
-        GQuadratic.__init__(self, m, v, k, **options)
+        m, v, k, surf_state = state
+        name, card_kwargs, transformation, modifier = surf_state
+        GQuadratic.__init__(
+            self,
+            m,
+            v,
+            k,
+            name=name,
+            transformation=transformation,
+            modifier=modifier,
+            **card_kwargs,
+        )
 
     def transform(self, tr) -> GQuadratic:
-        return GQuadratic(self._m, self._v, self._k, transform=tr, **self.options)
+        return GQuadratic(
+            self._m,
+            self._v,
+            self._k,
+            transform=tr,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
 
     def mcnp_words(self, pretty: bool = False) -> list[str]:
         words = Surface.mcnp_words(self)
@@ -1434,18 +1643,17 @@ class GQuadratic(Surface, _GQuadratic):
         if tr is None:
             return self
         m, v, k = tr.apply2gq(self._m, self._v, self._k)
-        options = self.clean_options()
-        return GQuadratic(m, v, k, **options)
+        return GQuadratic(m, v, k, name=self._name, modifier=self._modifier, **(self._extra or {}))
 
     def round(self) -> GQuadratic:
         temp = self.apply_transformation()
         m, v = map(round_array, [temp._m, temp._v])
         k = round_scalar(temp._k)
         # TODO dvp: handle cases when the surface can be represented with specialized quadratic surface: Cone etc.
-        return GQuadratic(m, v, k, **self.clean_options())
+        return GQuadratic(m, v, k, name=self._name, modifier=self._modifier, **(self._extra or {}))
 
     def __repr__(self) -> str:
-        options = str(self.options) if self.options else ""
+        options = str(self._extra) if self._extra else ""
         return f"GQuadratic({self._m}, {self._v}, {self._k}, {self._factor}, {options})"
 
     def is_close_to(
@@ -1485,6 +1693,15 @@ class Torus(Surface, _Torus):
                              created. Transformation instance.
     """
 
+    __slots__ = (
+        *SURFACE_SLOTS,
+        "_axis_digits",
+        "_center_digits",
+        "_R_digits",
+        "_a_digits",
+        "_b_digits",
+    )
+
     def __init__(
         self, center: ArrayLike, axis: ArrayLike, r: float, a: float, b: float, **options
     ) -> None:
@@ -1495,8 +1712,8 @@ class Torus(Surface, _Torus):
             center = tr.apply2point(center)
             axis = tr.apply2vector(axis)
         axis /= np.linalg.norm(axis)
-        maxdir = np.argmax(np.abs(axis))
-        if axis[maxdir] < 0:
+        max_dir = np.argmax(np.abs(axis))
+        if axis[max_dir] < 0:
             axis *= -1
         self._axis_digits = significant_array(
             axis, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
@@ -1511,13 +1728,20 @@ class Torus(Surface, _Torus):
         _Torus.__init__(self, center, axis, r, a, b)
 
     def copy(self):
-        instance = Torus.__new__(Torus, self._center, self._axis, self._R, self._a, self._b)
+        instance = Torus.__new__(Torus)
         instance._axis_digits = self._axis_digits
         instance._center_digits = self._center_digits
         instance._R_digits = self._R_digits
         instance._a_digits = self._a_digits
         instance._b_digits = self._b_digits
-        Surface.__init__(instance, **self.options)
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
+        )
         _Torus.__init__(instance, self._center, self._axis, self._R, self._a, self._b)
         return instance
 
@@ -1563,12 +1787,32 @@ class Torus(Surface, _Torus):
         return self._center, self._axis, self._R, self._a, self._b, Surface.__getstate__(self)
 
     def __setstate__(self, state):
-        center, axis, R, a, b, options = state
-        self.__init__(center, axis, R, a, b, **options)
+        center, axis, R, a, b, surf_state = state
+        name, card_kwargs, transformation, modifier = surf_state
+        self.__init__(
+            center,
+            axis,
+            R,
+            a,
+            b,
+            name=name,
+            transformation=transformation,
+            modifier=modifier,
+            **card_kwargs,
+        )
 
     def transform(self, tr: Transformation) -> Torus:
         return Torus(
-            self._center, self._axis, self._R, self._a, self._b, transform=tr, **self.options
+            self._center,
+            self._axis,
+            self._R,
+            self._a,
+            self._b,
+            transform=tr,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(),
         )
 
     def mcnp_words(self, pretty: bool = False) -> list[str]:
@@ -1595,10 +1839,11 @@ class Torus(Surface, _Torus):
             return round_scalar(x, significant_digits(x, FLOAT_TOLERANCE))
 
         r, a, b = map(r, [temp._R, temp._a, temp._b])  # type: ignore[attr-defined]
-        options = temp.clean_options()
-        return Torus(center, axis, r, a, b, **options)
+        return Torus(
+            center, axis, r, a, b, name=self._name, modifier=self._modifier, **(self._extra or {})
+        )
 
-    def apply_transformation(self) -> Surface:
+    def apply_transformation(self) -> Torus:
         tr = self.transformation
         if tr is None:
             return self
@@ -1611,7 +1856,9 @@ class Torus(Surface, _Torus):
             self._R,
             self._a,
             self._b,
-            **self.clean_options(),
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
         )
 
     def is_close_to(
@@ -1637,4 +1884,4 @@ class Torus(Surface, _Torus):
 
     def __repr__(self):
         return f"Torus({self._center}, {self._axis}, {self._R}, \
-            {self._a}, {self._b}, {self.options or ''}"
+            {self._a}, {self._b}, {self._extra or ''}"

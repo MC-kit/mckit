@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
-# noinspection PyPackageRequirements
 import numpy as np
 
 from numpy import dtype, float64, ndarray
 
+# pyright: reportMissingModuleSource=false
 from mckit.geometry import ORIGIN
 
-from .card import Card
+from .card import CARD_SLOTS, Card
 from .utils import compute_hash
 from .utils.tolerance import DEFAULT_TOLERANCE_ESTIMATOR, EstimatorType, MaybeClose
 
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
     from mckit.types import NPFloatArray
+    from mckit.utils.named import Name
 
 __all__ = ["IDENTITY_ROTATION", "Transformation", "calc_z_rotation"]
 
@@ -56,8 +57,8 @@ class Transformation(Card, MaybeClose):
         of local coordinate system defined in the global one. Otherwise - the
         origin of global coordinate system defined in the local one.
         Default: False
-    options
-        Other options, like name, comment, etc.
+    extra
+        Rare arbitrary data (see `Card`).
 
     Methods
     -------
@@ -76,15 +77,19 @@ class Transformation(Card, MaybeClose):
         Reverses this transformation, and returns the result.
     """
 
+    __slots__ = (*CARD_SLOTS, "_t", "_u", "_hash")
+
     def __init__(
         self,
         translation: ArrayLike = ORIGIN,
         rotation: ArrayLike | None = None,
         indegrees: bool = False,
         inverted: bool = False,
-        **options: dict[str, Any],
+        name: Name | int | None = None,
+        **extra: Any,
     ) -> None:
-        Card.__init__(self, **options)
+        card_kwargs = Card._split_options(extra)
+        Card.__init__(self, name, **card_kwargs, **extra)
         translation = _get_translation_as_array(translation)
         self._u = self._setup_rotation(rotation, indegrees)
         self._setup_translation(inverted, translation)
@@ -306,12 +311,6 @@ class Transformation(Card, MaybeClose):
     def __repr__(self):
         return f"Transformation(translation={self._t}, rotation={self._u})"
 
-    def __getitem__(self, key):
-        return self.options.get(key, None)
-
-    def __setitem__(self, key, value):
-        self.options[key] = value
-
 
 def _get_translation_as_array(translation: ArrayLike) -> NPFloatArray:
     if translation is ORIGIN:
@@ -320,7 +319,7 @@ def _get_translation_as_array(translation: ArrayLike) -> NPFloatArray:
 
 
 def calc_z_rotation(theta: float) -> NPFloatArray:
-    """Compute matirix for rotation around z-axis.
+    """Compute matrix for rotation around z-axis.
 
     Parameters
     ----------

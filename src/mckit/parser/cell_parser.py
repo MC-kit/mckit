@@ -4,13 +4,15 @@ from typing import Any
 
 import re
 
+from dataclasses import dataclass
+
 # noinspection PyPackageRequirements
 from lark import Lark, Token, Transformer, v_args
 from lark.exceptions import LarkError
 
 import mckit.parser.common.utils as cmn
 
-from mckit.body import Body, Shape
+from mckit.body import Body, Filler, Shape
 from mckit.material import Material
 from mckit.parser.common import (
     CellStrictIndex,
@@ -19,7 +21,6 @@ from mckit.parser.common import (
     TransformationStrictIndex,
 )
 from mckit.transformation import Transformation
-from mckit.utils import filter_dict
 from mckit.utils.indexes import Index
 
 CELL_WORDS = {"U", "MAT", "LAT", "TMP", "RHO", "VOL", "PMT", "FCL"}
@@ -49,7 +50,7 @@ def parse(
         Cell specification.
     cells
         Should be one of CellStrictIndex, CellDummyIndex, IgnoringIndex.
-        It is used to treat cell complements, like body.
+        It is used to resolve cell complements, like '#2'.
     surfaces
         Should be one of SurfaceStrictIndex, SurfaceDummyIndex, IgnoringIndex.
     transformations
@@ -85,21 +86,22 @@ def parse(
     if like_match := _LIKE_HEADER_PATTERN.match(text, pos):
         # noinspection unresolved-references
         reference_body = cells[int(like_match.group("reference"))]
-        options = filter_dict(reference_body.options, "original", "comment", "comment_above")
+        options = reference_body._cell_options()
+        if (fill := options.get("FILL")) is not None:
+            # The reference body keeps its fill, so give the new cell its own Filler instance.
+            options["FILL"] = Filler(universe=fill.universe, transformation=fill.transformation)
         options.update(_collect_attributes(text, like_match.end(), transformations))
-        options["name"] = name
         geometry: list[Any] | Body = reference_body
     else:
         material_options, pos = _extract_material(text, pos, compositions)
         geometry, pos = _extract_geometry(text, pos, surfaces, cells)
         options = {**material_options}
         options.update(_collect_attributes(text, pos, transformations))
-        options["name"] = name
     if trailing_comments:
         options["comment"] = trailing_comments
     if original:
         options["original"] = original
-    return Body(geometry, **options)
+    return Body(geometry, name, **options)
 
 
 def _extract_name(text: str) -> tuple[int, int]:
@@ -144,7 +146,22 @@ def _extract_geometry(text: str, pos: int, surfaces: Index, cells: Index) -> tup
     geometry_text = text[pos:geometry_end]
     if not geometry_text.strip():
         raise cmn.ParseError(f"Cell specification must define geometry, got '{text.strip()}'")
-    return _parse_geometry(geometry_text, surfaces, cells), geometry_end
+    geometry = _parse_geometry(geometry_text, surfaces)
+    return _resolve_cell_complements(geometry, cells), geometry_end
+
+
+def _resolve_cell_complements(geometry: list[Any], cells: Index) -> list[Any]:
+    """Replace cell complement placeholders with the referenced cells.
+
+    The cells are looked up in the `cells` index, so a reference to a cell
+    defined later in the input file (a forward reference) raises
+    CellNotFoundError here, directly - and the caller can retry the cell
+    in the second pass.
+    """
+    return [
+        Shape("C", cells[ref.number]) if isinstance(ref, _CellComplementRef) else ref
+        for ref in geometry
+    ]
 
 
 def _collect_attributes(text: str, pos: int, transformations: Index) -> dict[str, Any]:
@@ -171,7 +188,6 @@ def _collect_attributes(text: str, pos: int, transformations: Index) -> dict[str
     return options
 
 
-# noinspection PyUnusedLocal
 def _int_attribute(key: str, segment: str, _star: bool, _transformations: Index) -> dict[str, Any]:
     match = _INT_VALUE_PATTERN.match(segment)
     if match is None:
@@ -179,7 +195,6 @@ def _int_attribute(key: str, segment: str, _star: bool, _transformations: Index)
     return {intern_cell_word(key): int(match.group(1))}
 
 
-# noinspection PyUnusedLocal
 def _float_attribute(
     key: str, segment: str, _star: bool, _transformations: Index
 ) -> dict[str, Any]:
@@ -189,7 +204,6 @@ def _float_attribute(
     return {intern_cell_word(key): float(match.group(1))}
 
 
-# noinspection PyUnusedLocal
 def _fcl_attribute(_key: str, segment: str, _star: bool, _transformations: Index) -> dict[str, Any]:
     #
     #  FCL card: Forced Collision
@@ -248,8 +262,8 @@ def _fill_attribute(_key: str, segment: str, star: bool, transformations: Index)
             transformation = transformations[int(numbers[0][0])]
         else:
             transformation = _build_transformation(numbers, star)
-        return {"FILL": {"universe": universe, "transform": transformation}}
-    return {"FILL": {"universe": universe}}
+        return {"FILL": Filler(universe=universe, transformation=transformation)}
+    return {"FILL": Filler(universe=universe)}
 
 
 def _build_transformation(numbers: list[tuple[float, bool]], in_degrees: bool) -> Transformation:
@@ -303,19 +317,33 @@ def _clean_number(raw: str) -> tuple[float, bool]:
     return value, _PURE_INTEGER_PATTERN.match(raw) is not None
 
 
+@dataclass(frozen=True)
+class _CellComplementRef:
+    """Placeholder for a cell complement element.
+
+    The referenced cell can be defined later in the input file,
+    so the number is kept as is and resolved against the cells index
+    after the parse tree is transformed (see `_resolve_cell_complements`).
+    """
+
+    number: int
+
+
 # noinspection method-may-be-static
 @v_args(inline=True)
 class GeometryTransformer(Transformer):
     """Builds reverse Polish notation for a cell geometry specification.
 
-    The elements are Shape objects wrapping surfaces or bodies,
-    operations are 'I' for intersection, 'U' for union and 'C' for complement.
+    The elements are Shape objects wrapping surfaces,
+    cell complement elements are kept as _CellComplementRef placeholders
+    with the referenced cell numbers, to be resolved after the tree
+    is transformed (see `_resolve_cell_complements`).
+    Operations are 'I' for intersection, 'U' for union and 'C' for complement.
     """
 
-    def __init__(self, surfaces: Index, cells: Index):
+    def __init__(self, surfaces: Index):
         super().__init__()
         self._surfaces = surfaces
-        self._cells = cells
 
     def element_num(self, token: Token) -> list[Any]:
         number = int(token)
@@ -323,7 +351,9 @@ class GeometryTransformer(Transformer):
         return [Shape(opc, self._surfaces[abs(number)])]
 
     def element_complement_num(self, token: Token) -> list[Any]:
-        return [Shape("C", self._cells[int(token)])]
+        # The referenced cell can be defined later in the input file,
+        # so keep the number and resolve it against the cells index later.
+        return [_CellComplementRef(int(token))]
 
     def element_complement(self, geometry: list[Any]) -> list[Any]:
         return [*geometry, "C"]
@@ -360,14 +390,14 @@ _GEOMETRY_LARK = Lark.open_from_package(
 )
 
 
-def _parse_geometry(geometry_text: str, surfaces: Index, cells: Index) -> list[Any]:
+def _parse_geometry(geometry_text: str, surfaces: Index) -> list[Any]:
     try:
         tree = _GEOMETRY_LARK.parse(geometry_text)
     except LarkError as ex:
         raise cmn.ParseError(
             f"Could not parse cell geometry specification '{geometry_text.strip()}'"
         ) from ex
-    return GeometryTransformer(surfaces, cells).transform(tree)
+    return GeometryTransformer(surfaces).transform(tree)
 
 
 _CELL_NAME_PATTERN = re.compile(r"\s*(?P<name>\d+)")
@@ -392,14 +422,12 @@ _PARAMS_PARENS_PATTERN = re.compile(r"[\s=,]*\((?P<params>[^()]*)\)")
 _ROTATION_LENGTHS = frozenset({3, 5, 6, 9})
 
 
-# noinspection PyUnusedLocal
 def _like_misplaced(
     _key: str, _segment: str, _star: bool, _transformations: Index
 ) -> dict[str, Any]:
     raise cmn.ParseError("Misplaced 'LIKE' keyword: a cell can not have both geometry and LIKE")
 
 
-# noinspection PyUnusedLocal
 def _but_misplaced(
     _key: str, _segment: str, _star: bool, _transformations: Index
 ) -> dict[str, Any]:

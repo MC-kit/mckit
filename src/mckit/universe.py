@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, SupportsIndex, cast
+from typing import TYPE_CHECKING, Final, Literal, SupportsIndex, cast
 
 import sys
 
@@ -20,7 +20,7 @@ import numpy as np
 
 from click import progressbar
 
-from .body import Body, Shape
+from .body import Body, Filler, Shape
 from .box import GLOBAL_BOX, Box
 from .material import Composition, Material
 from .surface import Plane, Surface
@@ -43,7 +43,7 @@ __all__ = [
 from .utils.indexes import IndexOfNamed, StatisticsCollector
 from .utils.named import Name, default_name_key, map_names
 
-ZERO_NAME = cast(Name, 0)
+ZERO_NAME: Final[Name] = Name(0)
 
 _LOG = getLogger("mckit.universe")
 
@@ -255,7 +255,7 @@ class Universe:
             cells = [cells]
 
         surfs = self.get_surfaces()
-        surf_replace = {s: s for s in surfs}
+        surf_replace: dict[Surface, Surface | Shape] = {s: s for s in surfs}
         comps = self._common_materials.union(self.get_compositions())
         comp_replace = {c: c for c in comps}
         cell_names: set[Name] = {default_name_key(c) for c in self}
@@ -268,7 +268,12 @@ class Universe:
 
             new_shape = self._get_cell_replaced_shape(cell, surf_replace, surf_names, name_rule)
 
-            new_cell = Body(new_shape, **cell.options)
+            new_cell = Body(
+                new_shape,
+                cell.name(),
+                **cell._card_options(),
+                **cell._cell_options(),
+            )
             mat = new_cell.material()
 
             if mat:
@@ -282,7 +287,7 @@ class Universe:
                         "Material",
                     ),
                 )
-                new_cell.options["MAT"] = Material(composition=new_comp, density=mat.density)
+                new_cell.mat = Material(composition=new_comp, density=mat.density)
 
             if name_rule == "keep" and cell.name() in cell_names:
                 msg = f"Cell name clash: {cell.name()}"
@@ -293,7 +298,7 @@ class Universe:
                 new_cell.rename(cast(Name, new_name))
 
             cell_names.add(cast(Name, new_cell.name()))
-            new_cell.options["U"] = self
+            new_cell.universe = self
             self._cells.append(new_cell)
 
     def set_common_materials(self, common_materials):
@@ -323,16 +328,16 @@ class Universe:
             if mat:
                 comp = mat.composition
                 if comp in common_materials:
-                    c.options["MAT"] = Material(composition=cmd[comp], density=mat.density)
+                    c.mat = Material(composition=cmd[comp], density=mat.density)
 
     @staticmethod
     def _get_cell_replaced_shape(
         cell: Body,
-        surf_replace: dict[Surface, Surface],
+        surf_replace: dict[Surface, Surface | Shape],
         surf_names: set[Name],
         name_rule: Literal["keep", "new", "clash"],
     ) -> Shape:
-        replace_dict: dict[Surface, Surface] = {}
+        replace_dict: dict[Surface, Surface | Shape] = {}
         for s in cell.shape.scan_surfaces():
             if isinstance(s, Plane):
                 rev_s = s.reverse()  #  Plane(-s._v, -s._k)
@@ -388,8 +393,7 @@ class Universe:
     @staticmethod
     def _fill_check(predicate: Callable[[Body], bool]) -> Callable[[Body], bool]:
         def _predicate(cell):
-            fill = cell.options.get("FILL", None)
-            if fill:
+            if cell.filling is not None:
                 return predicate(cell)
             return False
 
@@ -405,8 +409,9 @@ class Universe:
         cells = []
 
         for c in self:
-            options = {k: v for k, v in c.options.items() if k != "FILL"}
-            cells.append(Body(c.shape, **options))
+            options = c._cell_options()
+            options.pop("FILL", None)
+            cells.append(Body(c.shape, c.name(), **c._card_options(), **options))
 
         return Universe(cells)
 
@@ -444,7 +449,8 @@ class Universe:
                     universe = universe.name()
 
                 def _predicate(_c: Body, /) -> bool:
-                    return cast(int, _c.options["FILL"]["universe"].name()) == universe
+                    fill = cast("Filler", _c.filling)
+                    return cast("Universe", fill.universe).name() == universe
             else:
 
                 def _predicate(_c: Body, /) -> bool:
@@ -565,8 +571,8 @@ class Universe:
         """
         for c in self:
             yield from c.shape.scan_surfaces()
-            if inner and "FILL" in c.options:
-                yield from c.options["FILL"]["universe"].scan_surfaces(inner=inner)
+            if inner and c.filling is not None:
+                yield from cast("Universe", c.filling.universe).scan_surfaces(inner=inner)
 
     def get_surfaces_list(self, inner: bool = False):
         return list(self.scan_surfaces(inner=inner))
@@ -599,8 +605,8 @@ class Universe:
         """
         universes: set[Universe] = {self}
         for c in self:
-            if "FILL" in c.options:
-                u = c.options["FILL"]["universe"]
+            if c.filling is not None:
+                u = cast("Universe", c.filling.universe)
                 universes.update(u.get_universes())
         return universes
 
@@ -783,10 +789,10 @@ class Universe:
         taken_ids = set()
         for c in self:
             portion = selector(c)
-            if inner:
-                u = c.options.get("FILL", {}).get("universe")
-                if u is not None:
-                    portion.extend(u.select(selector, True))
+            if inner and c.filling is not None:
+                u = c.filling.universe
+                if u is not None:  # pragma: no branch - the filler universe is always set
+                    portion.extend(cast("Universe", u).select(selector, True))
             for item in portion:
                 if id(item) not in taken_ids:
                     taken_ids.add(id(item))
@@ -935,17 +941,16 @@ def produce_universes(cells: Iterable[Body]) -> Universe:
     """
     groups: dict[Name, _UniverseCellsGroup] = {}
     for c in cells:
-        universe_no: Name = cast(Name, c.options.get("U", 0))
+        universe_no: Name = cast(Name, 0 if c.universe is None else c.universe)
         if universe_no in groups:
             groups[universe_no].cells.append(c)
         else:
             new_group = _UniverseCellsGroup(universe=Universe([], universe_no), cells=[c])
             groups[universe_no] = new_group
     for c in cells:
-        fill: dict[str, Any] | None = c.options.get("FILL")
+        fill: Filler | None = c.filling
         if fill is not None:
-            fill_universe_no = fill["universe"]
-            fill["universe"] = groups[fill_universe_no].universe
+            fill.universe = groups[cast("Name", fill.universe)].universe
     for group in groups.values():
         group.universe.add_cells(group.cells, name_rule="keep")
     top_universe = groups[ZERO_NAME].universe
@@ -966,7 +971,7 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> set[T
             add_surface_transformation(aggregator, s)
         elif isinstance(s, Shape):
             aggregator.update(accept(s, visit_shape))
-        else:
+        else:  # pragma: no cover - at_surface only receives items of a Shape, never a Body
             assert isinstance(s, Body)
             aggregator.update(accept(s, visit_body))
         return aggregator
@@ -979,7 +984,7 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> set[T
     ]:
         if isinstance(s, Surface | Body | Shape):
             yield at_surface, set()
-        else:
+        else:  # pragma: no cover - visit_shape is entered only with Surface or Shape wrappers
             on_unknown_acceptor(s)  # type: ignore[unreachable]
 
     def at_shape(aggregator: set[Transformation], s: Surface | Body | Shape) -> set[Transformation]:
@@ -993,7 +998,7 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> set[T
     def visit_body(b: Body):
         if isinstance(b, Body):
             yield at_shape, set()
-        else:
+        else:  # pragma: no cover - visit_body is entered only with Body instances
             on_unknown_acceptor(b)  # type: ignore[unreachable]
 
     def at_body(aggregator: set[Transformation], b: Body) -> set[Transformation]:
@@ -1001,10 +1006,10 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> set[T
         if body_transformation and body_transformation.name():
             aggregator.add(body_transformation)
         if recursive:
-            fill = b.options.get("FILL")
-            if fill:
-                fill_universe = fill["universe"]
-                fill_transformation = fill.get("transform")
+            fill = b.filling
+            if fill is not None:
+                fill_universe = cast("Universe", fill.universe)
+                fill_transformation = fill.transformation
                 if fill_transformation and fill_transformation.name():
                     aggregator.add(fill_transformation)
                 aggregator.update(collect_transformations(fill_universe))
@@ -1021,7 +1026,7 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> set[T
             yield at_body, set()
             # TODO dvp:  set() is not a valid choice as aggregator considering
             #        cases when names differ but transformations are equal by values
-        else:
+        else:  # pragma: no cover - visit_universe is entered only with a Universe
             on_unknown_acceptor(u)  # type: ignore[unreachable]
 
     return cast(set[Transformation], accept(universe, visit_universe))
@@ -1110,13 +1115,13 @@ class UniverseAnalyser:
         )
         self.cell_duplicates: StatisticsCollector = StatisticsCollector()
         cells: list[Body] = list(chain(*universes))
-        self.cell_index = IndexOfNamed[Name, Body].from_iterable(
+        self.cell_index = IndexOfNamed.from_iterable(
             cells,
             on_duplicate=self.cell_duplicates,
         )
         self.cell_to_universe_map = collect_shared_entities(cells_to_universe_mapper, universes)
         self.surface_duplicates: StatisticsCollector = StatisticsCollector(ignore_equal=True)
-        self.surface_index = IndexOfNamed[Name, Surface].from_iterable(
+        self.surface_index = IndexOfNamed.from_iterable(
             universe.get_surfaces_list(inner=True),
             on_duplicate=self.surface_duplicates,
         )
@@ -1124,7 +1129,7 @@ class UniverseAnalyser:
             surfaces_to_universe_mapper, universes
         )
         self.composition_duplicates: StatisticsCollector = StatisticsCollector(ignore_equal=True)
-        self.composition_index = IndexOfNamed[Name, Composition].from_iterable(
+        self.composition_index = IndexOfNamed.from_iterable(
             universe.get_compositions(),
             on_duplicate=self.composition_duplicates,
         )
@@ -1132,7 +1137,7 @@ class UniverseAnalyser:
             compositions_to_universe_mapper, universes
         )
         self.transformation_duplicates: StatisticsCollector = StatisticsCollector(ignore_equal=True)
-        self.transformation_index = IndexOfNamed[Name, Transformation].from_iterable(
+        self.transformation_index = IndexOfNamed.from_iterable(
             collect_transformations(universe, recursive=True),
             on_duplicate=self.transformation_duplicates,
         )

@@ -14,15 +14,18 @@ class DummyMaterial(Material):
         density: float | None = None,
         concentration: float | None = None,
     ) -> None:
-        if (density is None) == (concentration is None):
-            msg = "Specify only one of the parameters"
-            raise ValueError(msg)
         if density is None:
+            if concentration is None:
+                msg = "Specify only one of the parameters"
+                raise ValueError(msg)
             # noinspection PyTypeChecker
             super().__init__(
                 composition=DummyComposition(name), concentration=concentration * 1.0e24
             )
         else:
+            if concentration is not None:
+                msg = "Specify only one of the parameters"
+                raise ValueError(msg)
             super().__init__(composition=DummyComposition(name), density=density)
 
 
@@ -31,7 +34,7 @@ class DummyComposition(Composition):
     """To substitute composition when it's not found."""
 
     def __init__(self, name: int):
-        super().__init__(name=name, weight=[(1001, 1.0)], comment="dummy")
+        super().__init__(name=name, weight=[(1001, 1.0)], comment=["dummy"])
 
 
 def raise_on_absent_composition_strategy(name: int) -> DummyComposition | None:
