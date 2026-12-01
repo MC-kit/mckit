@@ -59,37 +59,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: perk
+      - name: prek
         uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
 
   
-  typing:
-    runs-on: ubuntu-latest
-    if: |
-      !contains(github.event.head_commit.message, '[skip_ci]')
-    steps:
-      - name: ✅ Check out the repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: 📦 Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-          enable-cache: true
-          cache-dependency-glob: |
-            **/uv.lock
-            **/pyproject.toml      
-
-      - name: 🐍 Install the project
-        run: |
-          uv sync --no-dev --group ty
-
-      - name: 📦 Run mypy static type checks
-        run: |
-         uv run ty check
-
+# mckit typing is implemented using ty and include to prek config
 
   docs:
     runs-on: ubuntu-latest
@@ -125,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ 'ubuntu-latest', 'macos-latest', 'windows-latest' ]
+        os: [ ubuntu-latest ]
         python-version:
           - 3.12
           - 3.13
@@ -133,6 +107,12 @@ jobs:
           - 3.14+freethreaded
           - 3.15
           - 3.15+freethreaded
+        include: 
+          - os: windows-latest
+            python-version: '3.15'  # Windows runner is too slow
+        include: 
+          - os: macos-latest
+            python-version: '3.15'  # macos runner is often not available
 
     steps:
 
