@@ -98,6 +98,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      continue-on-error: ${{ matrix.experimental }}
       matrix:
         os: [ ubuntu-latest ]
         python-version:
@@ -107,12 +108,17 @@ jobs:
           - 3.14+freethreaded
           - 3.15
           - 3.15+freethreaded
+        experimental: [ false ]
         include: 
           - os: windows-latest
             python-version: '3.15'  # Windows runner is too slow
-        include: 
+            experimental: false
           - os: macos-latest
             python-version: '3.15'  # macos runner is often not available
+            experimental: false
+          - os: ubuntu-latest
+            python-version: '3.16'
+            experimental: true
 
     steps:
 
