@@ -121,7 +121,7 @@ void FinalShape::do_test_points(size_t npts, const double *points, char *result)
 
 void FinalShape::do_reset_cache()
 {
-    surf->last_box = 0;
+    surf->reset_cache();
 }
 
 int FinalShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const

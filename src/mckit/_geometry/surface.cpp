@@ -6,19 +6,6 @@
 
 #include "vecops.h"
 
-// dvp:
-// Don't use "standard" macro "max": it can cause not obvious effects.
-// To avoid this, libraries usually undefine it, we'd better follow this
-// practice.
-#ifdef max
-#undef max
-#endif
-
-static double _max(double a, double b)
-{
-    return (a < b) ? b : a;
-}
-
 /*
  *  In all surf_func functions the first argument is space dimension. This
  * argument introduced for the purposes of compatibility with NLOPT library.
@@ -84,18 +71,28 @@ double RCC::func(unsigned int n, const double *x, double *grad) const
     double top_obj = top->func(n, x, gtop);
     double bot_obj = bot->func(n, x, gbot);
 
-    double tot_wgt = fabs(top_obj + bot_obj);
-    double top_wgt = fabs(top_obj) / tot_wgt;
-    double bot_wgt = fabs(bot_obj) / tot_wgt;
+    // The macrobody is the intersection of the cylinder and the two half-spaces,
+    // so its function is the maximum of the three. The gradient must therefore
+    // be the gradient of the active (maximum) term, not a weighted average of
+    // all three: an averaged gradient can point in the wrong direction and
+    // makes the box test optimizer stall.
+    const double *active_grad = gcyl;
+    double result = cyl_obj;
+    if (top_obj > result)
+    {
+        result = top_obj;
+        active_grad = gtop;
+    }
+    if (bot_obj > result)
+    {
+        result = bot_obj;
+        active_grad = gbot;
+    }
 
     if (grad != nullptr)
-    {
-        std::span grad_span(grad, NDIM);
-        vec_axpy(top_wgt, gtop, grad_span);
-        vec_axpy(bot_wgt, gbot, grad_span);
-        vec_axpy(1, gcyl, grad_span);
-    }
-    return _max(cyl_obj, _max(top_obj, bot_obj));
+        vec_copy(std::span<const double, NDIM>(active_grad, NDIM), std::span<double, NDIM>(grad, NDIM));
+
+    return result;
 }
 
 double BOX::func(unsigned int n, const double *x, double *grad) const

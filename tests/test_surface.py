@@ -46,6 +46,36 @@ def assert_same_state(left, right):
     assert left._extra == right._extra
 
 
+def _numeric_gradient(surf, point, eps: float = 1e-6):
+    """Returns the central-difference gradient of the surface function."""
+    x = np.asarray(point, dtype=float)
+    return np.array(
+        [
+            (surf._func(x + eps * step)[0] - surf._func(x - eps * step)[0]) / (2 * eps)
+            for step in np.eye(3)
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "surf, point",
+    [
+        (Plane([1, 2, 3], -1.5), [0.5, -0.25, 0.75]),
+        (Sphere([1, 2, 3], 5), [2.0, 3.0, 4.0]),
+        (Cylinder([1, 0, 0], [0, 0, 1], 2), [3.0, 1.0, -2.0]),
+        (Cone([0, 0, 0], [0, 0, 1], 0.5, 1), [1.0, 2.0, 3.0]),
+        (Torus([0, 0, 0], [0, 0, 1], 4, 1, 2), [5.0, 1.0, 0.5]),
+        (GQuadratic(np.eye(3), [1, 2, 3], -4), [0.3, -0.2, 0.5]),
+        # The top plane is the active term here, so the gradient must be +x (#549).
+        (RCC([-0.75, 0, 0], [1.5, 0, 0], 0.75), [1.0, 0.0, 0.0]),
+    ],
+)
+def test_func_gradient_matches_finite_difference(surf, point):
+    """Analytic gradient of the surface function must match the numerical one."""
+    _, grad = surf._func(point)
+    np.testing.assert_allclose(grad, _numeric_gradient(surf, point), rtol=1e-4, atol=1e-4)
+
+
 @pytest.mark.parametrize(
     "cls, kind, params, expected",
     [
@@ -3197,20 +3227,25 @@ class TestRCC:
     @pytest.mark.parametrize(
         "center, axis, rad, ans",
         [
-            (
-                [-2, 0, 0],
-                [4, 0, 0],
-                0.5,
-                0,
-            ),  # TODO @dvp: investigate intermittent failure; add regression coverage once root cause is known
+            ([-2, 0, 0], [4, 0, 0], 0.5, 0),
             ([-2, 0, 0], [4, 0, 0], 3, -1),
-            ([-0.75, 0, 0], [1.5, 0, 0], 0.75, 0),  # ...
+            ([-0.75, 0, 0], [1.5, 0, 0], 0.75, 0),
             ([-2, 6, 0], [4, 0, 0], 3, +1),
         ],
     )
     def test_box_test(self, box, center, axis, rad, ans):
         surf = RCC(center, axis, rad)
         assert surf.test_box(box) == ans
+
+    def test_box_test_stable(self, box):
+        """Box test must not depend on the optimizer's uninitialized workspace.
+
+        The wrong RCC gradient made SLSQP stall for the ``center2`` case and
+        report the box as outside; whether it stalled depended on leftover heap
+        contents, so the test failed only intermittently (issue #549).
+        """
+        surf = RCC([-0.75, 0, 0], [1.5, 0, 0], 0.75)
+        assert {surf.test_box(box) for _ in range(10000)} == {0}
 
     @pytest.mark.parametrize(
         "center, axis, radius",

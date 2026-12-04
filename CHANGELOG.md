@@ -11,6 +11,11 @@
 
 ### Fixed
 
+- `RCC` box test could report an intersecting box as outside because `RCC::func`
+  returned a weighted-average gradient instead of the active term's gradient
+  ([#549](https://github.com/MC-kit/mckit/issues/549)). The surface cache fields
+  are now initialized as well.
+
 ## [0.6.13]
 
 ## 0.6.12

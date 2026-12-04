@@ -246,10 +246,19 @@ NB_MODULE(geometry, m)
             "test_box",
             [](Surface &surface, nb::handle box) {
                 const Box &box_ref = as_box(box);
-                surface.last_box = 0;
+                surface.reset_cache();
                 return surface_test_box(&surface, &box_ref);
             },
-            "box"_a, SURF_TEST_BOX_DOC);
+            "box"_a, SURF_TEST_BOX_DOC)
+        .def(
+            "_func",
+            [](const Surface &surface, nb::object point) {
+                const auto x = as_dbl_vec(point);
+                double grad[NDIM] = {0, 0, 0};
+                const double value = surface.func(NDIM, x.data(), grad);
+                return nb::make_tuple(value, make_array_1d(grad, NDIM));
+            },
+            "point"_a, SURF_FUNC_DOC);
 
     nb::class_<Plane, Surface>(m, "Plane", "Plane class")
         .def(

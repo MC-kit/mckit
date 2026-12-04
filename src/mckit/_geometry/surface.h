@@ -55,9 +55,16 @@ struct Surface
     /// @param grad Gradient - calculated if not nullptr.
     virtual double func(unsigned int n, const double *x, double *grad) const = 0;
 
-    SurfType type;       ///< surface type
-    uint64_t last_box;   ///< subdivision code of last tested box
-    int last_box_result; ///< last test_box result
+    /// Drops the cached box test result.
+    void reset_cache()
+    {
+        last_box = 0;
+        last_box_result = 0;
+    }
+
+    SurfType type;           ///< surface type
+    uint64_t last_box = 0;   ///< subdivision code of last tested box
+    int last_box_result = 0; ///< last test_box result
 };
 
 struct Plane : Surface
