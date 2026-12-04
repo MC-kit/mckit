@@ -487,6 +487,8 @@ class RCC(Surface, _RCC):
         """
         center, direction, radius = self.get_params()
         # TODO(dvp): What if `self` already has transformation?
+        #            For instance, if the method `transform` already was applied once
+        #            or we removed applying transformation on initialization.
         #            Should we apply the both transformation on new one?
         return RCC(center, direction, radius, transform=tr)
 

@@ -3197,9 +3197,14 @@ class TestRCC:
     @pytest.mark.parametrize(
         "center, axis, rad, ans",
         [
-            ([-2, 0, 0], [4, 0, 0], 0.5, 0),
+            (
+                [-2, 0, 0],
+                [4, 0, 0],
+                0.5,
+                0,
+            ),  # TODO @dvp: investigate intermittent failure; add regression coverage once root cause is known
             ([-2, 0, 0], [4, 0, 0], 3, -1),
-            ([-0.75, 0, 0], [1.5, 0, 0], 0.75, 0),  # TODO @dvp: known flaky test, make it strict
+            ([-0.75, 0, 0], [1.5, 0, 0], 0.75, 0),  # ...
             ([-2, 6, 0], [4, 0, 0], 3, +1),
         ],
     )
