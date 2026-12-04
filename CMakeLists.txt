@@ -106,7 +106,15 @@ format(geometry_objs src/mckit/_geometry)
 # when ctest testing coverage reaches at least 80% include(ClangTidy)
 # AddClangTidy(geometry_objs)
 
-nanobind_add_module(geometry src/mckit/_geometry/geometrymodule.cpp)
+# nanobind must be told explicitly that it targets a free-threaded interpreter,
+# so that the extension declares itself safe to run without the GIL (PEP 703).
+# 'NB_FREE_THREADED' is computed by nanobind from the interpreter ABI tag.
+set(MCKIT_NANOBIND_OPTIONS "")
+if(NB_FREE_THREADED)
+    list(APPEND MCKIT_NANOBIND_OPTIONS FREE_THREADED)
+endif()
+
+nanobind_add_module(geometry ${MCKIT_NANOBIND_OPTIONS} src/mckit/_geometry/geometrymodule.cpp)
 target_link_libraries(geometry PUBLIC geometry_objs)
 if(NOT WIN32)
     target_link_libraries(geometry PUBLIC pthread m dl)
