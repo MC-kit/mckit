@@ -62,7 +62,7 @@ jobs:
       - name: prek
         uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
 
-  
+
 # mckit typing is implemented using ty and include to prek config
 
   docs:
@@ -82,7 +82,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             **/uv.lock
-            **/pyproject.toml      
+            **/pyproject.toml
 
       - name: 🐍 Install the project
         run: |
@@ -96,9 +96,9 @@ jobs:
   tests:
     name: "Python ${{ matrix.python-version }} on ${{ matrix.os }}"
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
-      continue-on-error: ${{ matrix.experimental }}
       matrix:
         os: [ ubuntu-latest ]
         python-version:
@@ -109,7 +109,7 @@ jobs:
           - 3.15
           - 3.15+freethreaded
         experimental: [ false ]
-        include: 
+        include:
           - os: windows-latest
             python-version: '3.15'  # Windows runner is too slow
             experimental: false
@@ -136,7 +136,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             **/uv.lock
-            **/pyproject.toml      
+            **/pyproject.toml
 
       - name: 🐍 Install the project
         run: uv sync --all-extras --no-dev --group test
