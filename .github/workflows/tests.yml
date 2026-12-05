@@ -111,11 +111,14 @@ jobs:
         experimental: [ false ]
         include:
           - os: windows-latest
-            python-version: '3.15'  # Windows runner is too slow
+            python-version: '3.15'
+            experimental: false
+          - os: macos-26-intel
+            python-version: '3.15'
             experimental: false
           - os: macos-latest
-            python-version: '3.15'  # macos runner is often not available
-            experimental: false
+            python-version: '3.15'  # macos-latest runner is often not available
+            experimental: true
           - os: ubuntu-latest
             python-version: '3.16'
             experimental: true
