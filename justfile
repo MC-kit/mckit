@@ -156,7 +156,7 @@ export JUST_LOG := log
 # run documentation tests
 [group('test')]
 @xdoctest *args:
-    uv run --no-dev --group test xdoctest --silent -c all -m mckit {{args}}
+    uv run --no-dev --group test xdoctest --silent -c all -m mckit {{ args }}
 
 # create coverage data
 [group('test')]
