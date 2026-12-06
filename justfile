@@ -102,7 +102,7 @@ export JUST_LOG := log
 
 # Check style includeing mypy and pylint and test
 [group('dev')]
-@check-full: check ty basedpyright pyrefly pylint
+@check-full: check ty pyright pyrefly pylint
 
 # Bump project version
 [group('dev')]
@@ -199,17 +199,13 @@ typeguard *args:
 @pylint:
     uv run --no-dev --group pylint pylint --recursive=y --output-format colorized src tests
 
-[group('style')]
-@pyright:
-    uv run --no-dev --group pyright pyright src tests
-
 # Check typing with ty
 [group('style')]
 @ty:
     uv run --no-dev --group ty ty check
 
 [group('style')]
-@basedpyright:
+@pyright:
     basedpyright
 
 [group('style')]
