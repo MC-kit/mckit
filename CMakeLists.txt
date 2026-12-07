@@ -28,6 +28,14 @@ endif()
 
 cmake_print_variables(SKBUILD_PROJECT_VERSION SKBUILD_STATE)
 
+# CMake's platform modules initialize CMAKE_BUILD_TYPE to a toolchain-specific
+# default (Debug for MSVC single-config generators) during project(), even when
+# the user did not request a build type. Remember whether one was requested
+# explicitly so SetBuildType can tell it apart from that implicit default.
+if(DEFINED CMAKE_BUILD_TYPE OR DEFINED ENV{CMAKE_BUILD_TYPE})
+    set(MCKIT_BUILD_TYPE_EXPLICIT ON)
+endif()
+
 project(
     ${SKBUILD_PROJECT_NAME}
     VERSION ${SKBUILD_PROJECT_VERSION}
