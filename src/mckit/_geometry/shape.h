@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <stddef.h>
 #include <vector>
@@ -167,6 +168,8 @@ struct Shape
     int opc_;                 ///< Code of operation applied to arguments (see enum Operation)
     uint64_t last_box_ = 0;   ///< Subdivision code of last tested box
     int last_box_result_ = 0; ///< Result of last test_box call.
+    /// Guards last_box_ and last_box_result_: box tests may run without the GIL.
+    mutable std::mutex cache_mutex_;
 };
 
 /// An identity or complement shape over a single surface.

@@ -98,9 +98,8 @@ FinalShape::FinalShape(int opc, Surface *surface) : Shape(opc), surf(surface)
  */
 int FinalShape::do_test_box(const Box &box, char collect, int *zero_surfaces)
 {
-    char already = (box.subdiv == surf->last_box);
-
-    int result = surface_test_box(surf, &box);
+    bool already = false;
+    int result = surface_test_box(surf, &box, &already);
 
     if (opc_ == COMPLEMENT)
         result = -result;
@@ -126,7 +125,7 @@ void FinalShape::do_reset_cache()
 
 int FinalShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const
 {
-    if (surf->last_box == subdiv && surf->last_box_result == 0)
+    if (surf->has_zero_result(subdiv))
     {
         bool already = false;
         for (int i = 0; i < n; ++i)
@@ -236,6 +235,8 @@ int CompositeShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subd
 
 int Shape::test_box(const Box &box, char collect, int *zero_surfaces)
 {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+
     if (last_box_ != 0)
     {
         int bc = box.is_in(last_box_);
@@ -293,7 +294,7 @@ int Shape::ultimate_test_box(const Box &box, double min_vol, char collect)
             {
                 for (int j = 0; j < zero_surfaces; ++j)
                 {
-                    zs[j]->last_box_result = ((i >> j) & 1) * 2 - 1;
+                    zs[j]->override_result(box.subdiv, ((i >> j) & 1) * 2 - 1);
                 }
                 test_box(box, -collect, nullptr);
             }
@@ -392,6 +393,7 @@ double Shape::volume(const Box &box, double min_vol)
  */
 void Shape::reset_cache()
 {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
     last_box_ = 0;
     do_reset_cache();
 }
@@ -401,6 +403,7 @@ void Shape::reset_cache()
  */
 void Shape::reset_stat()
 {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
     last_box_ = 0;
     do_reset_stat();
 }
@@ -433,6 +436,7 @@ void Shape::collect_statistics(const Box &box, double min_vol)
 // Gets statistics table
 std::vector<char> Shape::get_stat_table(size_t &nrows, size_t &ncols) const
 {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
     const StatsMap *stat = stats();
     ncols = alen();
     nrows = stat == nullptr ? 0 : stat->entries.size();

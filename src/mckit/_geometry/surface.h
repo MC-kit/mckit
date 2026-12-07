@@ -4,6 +4,7 @@
 #include "box.h"
 #include "common.h"
 #include <array>
+#include <mutex>
 #include <span>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,13 +59,37 @@ struct Surface
     /// Drops the cached box test result.
     void reset_cache()
     {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        reset_cache_unlocked();
+    }
+
+    /// Drops the cached box test result. The caller must hold cache_mutex.
+    void reset_cache_unlocked()
+    {
         last_box = 0;
         last_box_result = 0;
+    }
+
+    /// Checks whether the last tested box was @p subdiv and it intersected.
+    bool has_zero_result(uint64_t subdiv) const
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        return last_box == subdiv && last_box_result == 0;
+    }
+
+    /// Overrides the cached result for @p subdiv (statistics collection).
+    void override_result(uint64_t subdiv, int result)
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        last_box = subdiv;
+        last_box_result = result;
     }
 
     SurfType type;           ///< surface type
     uint64_t last_box = 0;   ///< subdivision code of last tested box
     int last_box_result = 0; ///< last test_box result
+    /// Guards last_box and last_box_result: box tests may run without the GIL.
+    mutable std::mutex cache_mutex;
 };
 
 struct Plane : Surface
@@ -184,13 +209,19 @@ void surface_test_points(const Surface *surf,  ///< Surface
 /**
  * Tests if the surface intersects the box.
  *
+ * @param surf Surface to test.
+ * @param box Box to test.
+ * @param already_tested If not nullptr, receives true when @p box was the last
+ *        box tested by this surface (before this call).
+ *
  * @return
  *     0 - surface intersects the box;
  *    +1 - box lies on the positive side of surface;
  *    -1 - box lies on the negative side of surface.
  */
-int surface_test_box(Surface *surf, ///< surface to test
-                     const Box *box ///< box to test
+int surface_test_box(Surface *surf,                 ///< surface to test
+                     const Box *box,                ///< box to test
+                     bool *already_tested = nullptr ///< whether box was tested before
 );
 
 #endif

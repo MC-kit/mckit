@@ -1,5 +1,7 @@
 #include "surface.h"
 #include "nlopt.h"
+#include <cmath>
+#include <limits>
 #include <math.h>
 #include <stdexcept>
 #include <stdlib.h>
@@ -274,8 +276,13 @@ void surface_test_points(const Surface *surf, size_t npts, const double *points,
     }
 }
 
-int surface_test_box(Surface *surf, const Box *box)
+int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
 {
+    std::lock_guard<std::mutex> lock(surf->cache_mutex);
+
+    if (already_tested != nullptr)
+        *already_tested = (surf->last_box == box->subdiv);
+
     if (surf->last_box != 0)
     {
         int bc = box->is_in(surf->last_box);
@@ -323,7 +330,8 @@ int surface_test_box(Surface *surf, const Box *box)
         // the box with positive sense if all corner results are negative; or a
         // point with nefative sense exists inside the box if all corner results
         // are negative. SLSQP optimization method is used.
-        double x[NDIM], opt_val;
+        double x[NDIM];
+        double opt_val = std::numeric_limits<double>::quiet_NaN();
         double xtol[NDIM];
         nlopt_result opt_result;
 
@@ -348,19 +356,40 @@ int surface_test_box(Surface *surf, const Box *box)
         // Because the problem is nonlinear, the points, where gradient is 0
         // exist. To avoid such trap we start optimization from several points -
         // box's corners.
+        bool inconclusive = false;
         for (i = 0; i < NCOR; ++i)
         {
             vec_copy(box->corners[i], x);
             opt_result = nlopt_optimize(opt, x, &opt_val);
+            if (!std::isfinite(opt_val))
+            {
+                inconclusive = true;
+                continue;
+            }
             if (sign * opt_val < 0)
             {             // If sign and found opt_val have
                           // different signs - the surface
-                sign = 0; // definitely intersects the box. If we have not found
-                          // such solution
-                break;    // - for sure not intersects.
+                sign = 0; // definitely intersects the box.
+                break;
+            }
+            if (opt_result == NLOPT_FAILURE || opt_result == NLOPT_INVALID_ARGS || opt_result == NLOPT_OUT_OF_MEMORY ||
+                opt_result == NLOPT_FORCED_STOP)
+            {
+                // The optimizer broke down, so the found value cannot prove
+                // that the whole box lies on one side of the surface.
+                // NLOPT_ROUNDOFF_LIMITED and the maxeval/max time stops are
+                // normal termination reasons: the returned value is still the
+                // best one found, so it is trusted below.
+                inconclusive = true;
             }
         }
         nlopt_destroy(opt);
+
+        // A failed optimization must not be read as "no intersection": that
+        // would silently report an intersecting box as outside. Report
+        // "can intersect" instead, which only costs extra subdivision.
+        if (inconclusive && sign != 0)
+            sign = 0;
     }
     // Cache test result;
     if (!(box->subdiv & HIGHEST_BIT))
