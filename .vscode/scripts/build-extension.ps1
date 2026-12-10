@@ -34,11 +34,6 @@ if (-not (Test-Path $cmake)) {
     $cmake = (Get-Command cmake -ErrorAction Stop).Source
 }
 
-# Work around the incomplete/unregistered VS instance: CMake accepts an
-# explicit instance together with a version. 18.0.0.0 is enough for CMake to
-# accept any Visual Studio 18 installation.
-$env:MCKIT_VS_GENERATOR_INSTANCE = "$($vsPath -replace '\\', '/'),version=18.0.0.0"
-
 Push-Location $root
 try {
     if ($ConfigureOnly -or -not (Test-Path (Join-Path $buildDir 'CMakeCache.txt'))) {

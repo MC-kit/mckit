@@ -8,9 +8,6 @@
   "cmake.useCMakePresets": "always",
   "cmake.cmakePath": "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe",
   "cmake.configureOnOpen": true,
-  "cmake.configureEnvironment": {
-    "MCKIT_VS_GENERATOR_INSTANCE": "C:/Program Files/Microsoft Visual Studio/18/Community,version=18.0.0.0"
-  },
   "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
   "C_Cpp.default.cppStandard": "c++20"
 }
