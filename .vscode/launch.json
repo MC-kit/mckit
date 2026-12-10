@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Python Debugger: Current File",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${file}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "(Windows) Attach",
+      "type": "cppvsdbg",
+      "request": "attach",
+      "processId": "",
+      "symbolSearchPath": "${workspaceFolder}/.venv/Lib/site-packages/mckit;${workspaceFolder}/build/vs2026/Debug"
+    },
+    {
+      "name": "Python + C++: Current File",
+      "type": "pythoncpp",
+      "request": "launch",
+      "pythonConfig": "custom",
+      "pythonLaunchName": "Python Debugger: Current File",
+      "cppConfig": "custom",
+      "cppAttachName": "(Windows) Attach"
+    }
+  ]
+}
