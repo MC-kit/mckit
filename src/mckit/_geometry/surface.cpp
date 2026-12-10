@@ -313,19 +313,52 @@ int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
     else if (sign == -2)
         sign = -1;
 
-    // The test performed above is sufficient for the plane.
-    // But for other surfaces further tests must be done if sign != 0.
-    if (sign != 0 && surf->type != PLANE)
-    {
-        // Additional tests for degenerate torus.
-        if (surf->type == TORUS && static_cast<const Torus *>(surf)->degenerate)
-        {
-            int test_res[2];
-            box->test_points(2, static_cast<const Torus *>(surf)->specpts[0].data(), test_res);
-            if (test_res[0] == 1 || test_res[1] == 1)
-                return 0;
-        }
+    // The corner tests alone may already decide the answer.
+    // sign == 0 means both senses are present, so the surface definitely
+    // crosses the box.
+    bool conclusive = (sign == 0);
 
+    // The test performed above is sufficient for the plane.
+    if (!conclusive && surf->type == PLANE)
+        conclusive = true;
+
+    // For convex surfaces sign < 0 (all corners are in the negative region) is
+    // also sufficient: the box is the convex hull of its corners, so it lies
+    // entirely in the (convex) negative region as well.
+    if (!conclusive && sign < 0)
+    {
+        switch (surf->type)
+        {
+        case SPHERE:
+        case CYLINDER:
+        case MBOX:
+        case MRCC:
+            conclusive = true;
+            break;
+        case CONE:
+            // A double cone (sheet == 0) consists of two nappes and is not
+            // convex, so the corner test is not sufficient in that case.
+            conclusive = static_cast<const Cone *>(surf)->sheet != 0;
+            break;
+        default:
+            break;
+        }
+    }
+
+    // Additional tests for degenerate torus.
+    if (!conclusive && surf->type == TORUS && static_cast<const Torus *>(surf)->degenerate)
+    {
+        int test_res[2];
+        box->test_points(2, static_cast<const Torus *>(surf)->specpts[0].data(), test_res);
+        if (test_res[0] == 1 || test_res[1] == 1)
+        {
+            sign = 0;
+            conclusive = true;
+        }
+    }
+
+    if (!conclusive)
+    {
         // General test. The purpose is to clarify if there is a point inside
         // the box with positive sense if all corner results are negative; or a
         // point with nefative sense exists inside the box if all corner results
@@ -391,6 +424,7 @@ int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
         if (inconclusive && sign != 0)
             sign = 0;
     }
+
     // Cache test result;
     if (!(box->subdiv & HIGHEST_BIT))
     {
