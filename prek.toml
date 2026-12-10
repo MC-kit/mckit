@@ -111,6 +111,7 @@ id = "uv-lock"
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
 rev = "v0.16.1"
+<<<<<<< Updated upstream
 
 [[repos.hooks]]
 id = "ruff-check"
@@ -119,6 +120,30 @@ exclude = "^notebooks|^extern"
 [[repos.hooks]]
 id = "ruff-format"
 exclude = "^notebooks|^extern|ipynb$"
+||||||| Stash base
+hooks = [
+  {
+    id = "ruff-check",
+    exclude = "^notebooks|^extern"
+  },
+  {
+    id = "ruff-format",
+    exclude = "^notebooks|^extern|ipynb$"
+  }
+]
+=======
+hooks = [
+  {
+    id = "ruff-check",
+    exclude = "^notebooks|^extern"
+  },
+  {
+    id = "ruff-format",
+    stage_fixed = true,
+    exclude = "^notebooks|^extern|ipynb$"
+  }
+]
+>>>>>>> Stashed changes
 
 [[repos]]
 repo = "https://github.com/shellcheck-py/shellcheck-py"
