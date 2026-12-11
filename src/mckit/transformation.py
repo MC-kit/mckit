@@ -6,16 +6,16 @@ from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 
-from numpy import dtype, float64, ndarray
-
 # pyright: reportMissingModuleSource=false
 from mckit.geometry import ORIGIN
+from mckit.geometry import Transformation as _GeometryTransformation
 
 from .card import CARD_SLOTS, Card
 from .utils import compute_hash
 from .utils.tolerance import DEFAULT_TOLERANCE_ESTIMATOR, EstimatorType, MaybeClose
 
 if TYPE_CHECKING:
+    from numpy import dtype, float64, ndarray
     from numpy.typing import ArrayLike
 
     from mckit.types import NPFloatArray
@@ -24,10 +24,6 @@ if TYPE_CHECKING:
 __all__ = ["IDENTITY_ROTATION", "Transformation", "calc_z_rotation"]
 
 IDENTITY_ROTATION: Final[NPFloatArray] = np.eye(3, dtype=np.float64)
-ANGLE_TOLERANCE = 0.001
-COS_TH = np.sin(ANGLE_TOLERANCE)
-ZERO_COS_TOLERANCE = 2.0e-16
-DEEGRES_TO_RADIANS = np.pi / 180.0
 RADIANS_TO_DEGREES = 180.0 / np.pi
 
 
@@ -77,7 +73,7 @@ class Transformation(Card, MaybeClose):
         Reverses this transformation, and returns the result.
     """
 
-    __slots__ = (*CARD_SLOTS, "_t", "_u", "_hash")
+    __slots__ = (*CARD_SLOTS, "_t", "_u", "_identity", "_hash")
 
     def __init__(
         self,
@@ -91,31 +87,20 @@ class Transformation(Card, MaybeClose):
         card_kwargs = Card._split_options(extra)
         Card.__init__(self, name, **card_kwargs, **extra)
         translation = _get_translation_as_array(translation)
-        self._u = self._setup_rotation(rotation, indegrees)
-        self._setup_translation(inverted, translation)
+        self._check_translation(translation)
+        geometry = _GeometryTransformation(translation, rotation, indegrees, inverted)
+        self._u = np.array(geometry.u, dtype=np.float64)
+        self._t = np.array(geometry.t, dtype=np.float64)
+        self._identity = bool(geometry.is_identity_rotation)
         self._hash = compute_hash(self._t, self._u)
 
-    def _setup_translation(self, inverted: bool, translation: NPFloatArray) -> None:
-        self._check_translation(translation)
-        if inverted:
-            if self._u is IDENTITY_ROTATION:
-                self._t = -translation
-            else:
-                self._t = -np.dot(self._u, translation)
-        else:
-            self._t = translation.copy()
+    def _geometry(self) -> _GeometryTransformation:
+        """Returns the native object used for the geometry computations."""
+        return _GeometryTransformation(self._t, self._u, False, False)
 
-    def _check_translation(self, translation: ndarray[tuple[Any, ...], dtype[float64]]):
+    def _check_translation(self, translation: ndarray[tuple[Any, ...], dtype[float64]]) -> None:
         if translation.shape != (3,):
             raise ValueError(f"Translation #{self.name()}: wrong length of translation vector.")
-
-    def _setup_rotation(self, rotation: ArrayLike | None, indegrees: bool) -> NPFloatArray:
-        if rotation is None:
-            return IDENTITY_ROTATION
-        u = np.asarray(rotation, dtype=np.float64())
-        if indegrees:
-            u = np.cos(np.multiply(u, DEEGRES_TO_RADIANS))
-        return self._setup_rotation_matrix(u)
 
     def mcnp_words(self, pretty: bool = False) -> list[str]:
         """Prepare words to output this Transformation with MCNP label."""
@@ -132,7 +117,7 @@ class Transformation(Card, MaybeClose):
         for v in self._t:
             words.append(" ")
             words.append(f"{v:.10g}")  # TODO dvp: check if precision 13 is necessary
-        if self._u is not IDENTITY_ROTATION:
+        if not self._identity:
             for v in np.arccos(self._u.transpose().ravel()) * RADIANS_TO_DEGREES:
                 words.append(" ")
                 words.append(f"{v:.10g}")
@@ -167,10 +152,7 @@ class Transformation(Card, MaybeClose):
             k : float
                 Free term of GQ surface equation in the main coordinate system.
         """
-        m = np.dot(np.dot(self._u, m1), np.transpose(self._u))
-        v = np.dot(self._u, v1) - 2 * np.dot(m, self._t)
-        k = k1 - np.dot(v, self._t) - np.dot(self._t, np.dot(m, self._t))
-        return m, v, k
+        return self._geometry().apply2gq(m1, v1, k1)
 
     def apply2plane(self, v1: NPFloatArray, k1: float) -> tuple[NPFloatArray, float]:
         """Gets parameters of plane surface in the main coordinate system.
@@ -187,9 +169,7 @@ class Transformation(Card, MaybeClose):
                  normal to the plane surface in the main coordinate system.
             - k, Free term of plane surface equation in the main coordinate system.
         """
-        v = np.dot(self._u, v1)
-        k = k1 - np.dot(v, self._t)
-        return v, k
+        return self._geometry().apply2plane(v1, k1)
 
     def apply2point(self, p1: NPFloatArray) -> NPFloatArray:
         """Gets coordinates of point p1 in the main coordinate system.
@@ -203,9 +183,7 @@ class Transformation(Card, MaybeClose):
         -------
             Coordinates of the point(s) in the main coordinate system.
         """
-        # Matrix U is transposed to change U p1 -> p1 U^T - to preserve shape
-        # of p1 and p.
-        return np.dot(p1, np.transpose(self._u)) + self._t
+        return self._geometry().apply2point(p1)
 
     def apply2vector(self, v1: NPFloatArray) -> NPFloatArray:
         """Gets coordinates of vector v1 in the main coordinate system.
@@ -217,8 +195,7 @@ class Transformation(Card, MaybeClose):
         -------
             Coordinates of the vector(s) in the main coordinate system.
         """
-        # In contrast with apply2point - no translation is needed.
-        return np.dot(v1, np.transpose(self._u))
+        return self._geometry().apply2vector(v1)
 
     def apply2transform(self, tr: Transformation) -> Transformation:
         """Gets new transformation.
@@ -235,9 +212,8 @@ class Transformation(Card, MaybeClose):
         -------
             New transformation - the result.
         """
-        rot = np.dot(self._u, tr._u)
-        trans = self.apply2point(tr._t)
-        return Transformation(translation=trans, rotation=rot)
+        result = self._geometry().apply2transform(tr._geometry())
+        return Transformation(translation=result.t, rotation=result.u)
 
     def reverse(self) -> Transformation:
         """Reverses this transformation.
@@ -248,9 +224,8 @@ class Transformation(Card, MaybeClose):
         -------
             Reversed version of this transformation.
         """
-        u1 = np.transpose(self._u)
-        t1 = -np.dot(u1, self._t)
-        return Transformation(translation=t1, rotation=u1)
+        result = self._geometry().reverse()
+        return Transformation(translation=result.t, rotation=result.u)
 
     def is_close_to(
         self, other: object, estimator: EstimatorType = DEFAULT_TOLERANCE_ESTIMATOR
@@ -261,42 +236,6 @@ class Transformation(Card, MaybeClose):
         if not isinstance(other, Transformation):
             return False
         return estimator((self._t, self._u), (other._t, other._u))
-
-    def _setup_rotation_matrix(self, u: NPFloatArray) -> NPFloatArray:
-        zero_cosines_idx = np.abs(u) < ZERO_COS_TOLERANCE
-        u[zero_cosines_idx] = 0.0
-        # TODO: Implement creation from reduced rotation parameter set.
-        if u.shape == (9,):
-            u = u.reshape((3, 3), order="F")
-        if u.shape != (3, 3):
-            raise ValueError(
-                f"Transaction{'' if self.is_anonymous else ' #' + str(self.name())}: \
-                  wrong number of rotation parameters: {u}."
-            )
-
-        if np.array_equal(u, IDENTITY_ROTATION):
-            return IDENTITY_ROTATION
-
-        # normalize auxiliary CS basis and orthogonalize it.
-        u, r = np.linalg.qr(u)
-        # QR decomposition returns orthogonal matrix u - which is corrected
-        # rotation matrix, and upper triangular matrix r. On the main
-        # diagonal r contains lengths of corresponding (negative if the
-        # corrected vector is directed opposite to the initial one) input
-        # basis vectors. Other elements are cosines of angles between
-        # different basis vectors.
-
-        # cos(pi/2 - ANGLE_TOLERANCE) = sin(ANGLE_TOLERANCE) - maximum
-        # value of cosine of angle between two basis vectors.
-        if abs(r[0, 1]) > COS_TH or abs(r[0, 2]) > COS_TH or abs(r[1, 2]) > COS_TH:
-            raise ValueError(
-                f"Transaction #{self.name()}: non-orthogonality is greater than 0.001 rad."
-            )
-        # To preserve directions of corrected basis vectors.
-        for i in range(3):
-            u[:, i] = u[:, i] * np.sign(r[i, i])
-
-        return u
 
     def __hash__(self) -> int:
         return self._hash
