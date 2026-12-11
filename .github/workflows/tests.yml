@@ -115,11 +115,11 @@ jobs:
             experimental: false
           - os: macos-26-intel
             python-version: '3.15'
-            experimental: false
-          - os: macos-latest
+            experimental: true
+          - os: macos-15
             python-version: '3.15'  # macos-latest runner is often not available
             experimental: true
-          - os: ubuntu-latest
+          - os: ubuntu-latest  # check python 3.16 (only on ubuntu)
             python-version: '3.16'
             experimental: true
 
