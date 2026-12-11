@@ -3,6 +3,7 @@
 
 #include "box.h"
 #include "common.h"
+#include "vecops.h"
 #include <array>
 #include <mutex>
 #include <span>
@@ -116,8 +117,8 @@ struct Plane : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    std::array<double, NDIM> norm;
-    double offset;
+    const coords norm;
+    const double offset;
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
@@ -129,8 +130,8 @@ struct Sphere : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    std::array<double, NDIM> center;
-    double radius;
+    const coords center;
+    const double radius;
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
@@ -142,9 +143,9 @@ struct Cylinder : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    std::array<double, NDIM> point;
-    std::array<double, NDIM> axis;
-    double radius;
+    const coords point;
+    const coords axis;
+    const double radius;
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
@@ -156,10 +157,10 @@ struct Cone : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    std::array<double, NDIM> apex;
-    std::array<double, NDIM> axis;
-    double ta;
-    int sheet;
+    const coords apex;
+    const coords axis;
+    const double ta;
+    const int sheet;
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
@@ -171,13 +172,13 @@ struct Torus : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    std::array<double, NDIM> center;
-    std::array<double, NDIM> axis;
-    double radius;
-    double a;
-    double b;
-    char degenerate;
-    std::array<std::array<double, NDIM>, 2> specpts; ///< Special points, if present.
+    const coords center;
+    const coords axis;
+    const double radius;
+    const double a;
+    const double b;
+    const char degenerate;
+    const std::array<coords, 2> specpts; ///< Special points, if present.
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
@@ -189,10 +190,10 @@ struct GQuadratic : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    std::array<double, NDIM * NDIM> m;
-    std::array<double, NDIM> v;
-    double k;
-    double factor;
+    const std::array<double, NDIM * NDIM> m;
+    const coords v;
+    const double k;
+    const double factor;
 };
 
 /// Right circular cylinder macrobody: a cylinder clipped by two planes.
@@ -202,9 +203,9 @@ struct RCC : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    Cylinder *cyl;
-    Plane *top;
-    Plane *bot;
+    Cylinder *const cyl;
+    Plane *const top;
+    Plane *const bot;
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
@@ -217,7 +218,7 @@ struct BOX : Surface
 
     double func(unsigned int n, const double *x, double *grad) const override;
 
-    Plane *planes[BOX_PLANE_NUM];
+    const std::array<Plane *, BOX_PLANE_NUM> planes;
 
   protected:
     bool is_box_test_conclusive(int &sign, const Box &box) const override;

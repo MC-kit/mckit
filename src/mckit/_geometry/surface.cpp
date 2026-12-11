@@ -29,32 +29,21 @@ double Plane::func(unsigned int n,     // Space dimension (must be NDIM)
 double Sphere::func(unsigned int n, const double *x, double *grad) const
 {
     const std::span<const double, NDIM> x_span(x, NDIM);
+    auto delta = x_span - center;
     if (grad != nullptr)
     {
         std::span<double, NDIM> grad_span(grad, NDIM);
-        vec_copy(x_span, grad_span);
-        vec_axpy(-1, center, grad_span);
-        vec_scale(2, grad_span);
+        vec_copy(2 * delta, grad_span);
     }
-    double delta[NDIM];
-    vec_copy(x_span, delta);
-    vec_axpy(-1, center, delta);
-    return vec_dot(delta, delta) - pow(radius, 2);
+    return norm_l2_square(delta) - pow(radius, 2);
 }
 
 double Cylinder::func(unsigned int n, const double *x, double *grad) const
 {
-    double a[NDIM];
-    vec_copy(std::span<const double, NDIM>(x, NDIM), a);
-    vec_axpy(-1, point, a);
-    double an = vec_dot(a, axis);
+    const coords a = std::span<const double, NDIM>(x, NDIM) - point;
+    const double an = vec_dot(a, axis);
     if (grad != nullptr)
-    {
-        std::span<double, NDIM> grad_span(grad, NDIM);
-        vec_copy(a, grad_span);
-        vec_axpy(-an, axis, grad_span);
-        vec_scale(2, grad_span);
-    }
+        vec_copy(2 * (a - an * axis), std::span<double, NDIM>(grad, NDIM));
     return vec_dot(a, a) - pow(an, 2) - pow(radius, 2);
 }
 
@@ -122,34 +111,25 @@ double BOX::func(unsigned int n, const double *x, double *grad) const
 
 double Cone::func(unsigned int n, const double *x, double *grad) const
 {
-    double a[NDIM];
-    vec_copy(std::span<const double, NDIM>(x, NDIM), a);
-    vec_axpy(-1, apex, a);
+    const coords a = std::span<const double, NDIM>(x, NDIM) - apex;
     double an = vec_dot(a, axis);
     if (sheet != 0 && sheet * an < 0)
         an = 0;
     if (grad != nullptr)
-    {
-        std::span<double, NDIM> grad_span(grad, NDIM);
-        vec_copy(a, grad_span);
-        vec_axpy(-an * (1 + ta), axis, grad_span);
-        vec_scale(2, grad_span);
-    }
+        vec_copy(2 * (a - an * (1 + ta) * axis), std::span<double, NDIM>(grad, NDIM));
     return vec_dot(a, a) - pow(an, 2) * (1 + ta);
 }
 
 double GQuadratic::func(unsigned int n, const double *x, double *grad) const
 {
-    const std::span x_span(x, NDIM);
+    const std::span<const double, NDIM> x_span(x, NDIM);
     if (grad != nullptr)
     {
-        std::span<double, NDIM> grad_span(grad, NDIM);
-        vec_copy(v, grad_span);
-        mat_vec_add(2, m, x_span, grad_span);
-        vec_scale(factor, grad_span);
+        coords grad_vec = v;
+        mat_vec_add(2, m, x_span, grad_vec);
+        vec_copy(factor * grad_vec, std::span<double, NDIM>(grad, NDIM));
     }
-    double y[NDIM];
-    vec_copy(v, y);
+    coords y = v;
     mat_vec_add(1, m, x_span, y);
     return (vec_dot(y, x_span) + k) * factor;
 }
@@ -161,23 +141,17 @@ double clip_negative_values(double value)
 
 double Torus::func(unsigned int n, const double *x, double *grad) const
 {
-    double p[NDIM];
-    vec_copy(std::span<const double, NDIM>(x, NDIM), p);
-    vec_axpy(-1, center, p);
-    double pn = vec_dot(p, axis);
-    double pp = vec_dot(p, p);
-    double sq = sqrt(clip_negative_values(pp - pow(pn, 2)));
+    const coords p = std::span<const double, NDIM>(x, NDIM) - center;
+    const double pn = vec_dot(p, axis);
+    const double pp = vec_dot(p, p);
+    const double sq = sqrt(clip_negative_values(pp - pow(pn, 2)));
     if (grad != nullptr)
     {
         double add = 0;
         if (sq > 1.e-100)
             add = radius / sq;
-        std::span<double, NDIM> grad_span(grad, NDIM);
-        vec_copy(p, grad_span);
-        vec_axpy(-pn, axis, grad_span);
-        vec_scale((1 - add) / pow(b, 2), grad_span);
-        vec_axpy(pn / pow(a, 2), axis, grad_span);
-        vec_scale(2, grad_span);
+        const coords grad_vec = 2 * (((1 - add) / pow(b, 2)) * (p - pn * axis) + (pn / pow(a, 2)) * axis);
+        vec_copy(grad_vec, std::span<double, NDIM>(grad, NDIM));
     }
     return pow(pn / a, 2) + pow((sq - radius) / b, 2) - 1;
 }
@@ -193,76 +167,82 @@ extern "C" double surface_func(unsigned int n,  // Space dimension (NDIM)
     return surf->func(n, x, grad);
 }
 
-Plane::Plane(std::span<const double, NDIM> norm, double offset) : Surface(), norm{}, offset(offset)
+namespace
 {
-    vec_copy(norm, this->norm);
+/// The torus degenerates (self-intersects) when the minor radius b exceeds
+/// the major radius.
+char torus_degenerate(double radius, double b)
+{
+    return b > radius ? 1 : 0;
 }
 
-Sphere::Sphere(std::span<const double, NDIM> center, double radius) : Surface(), center{}, radius(radius)
+/// Special points of a degenerate torus; zeros for a regular torus.
+std::array<coords, 2> torus_specpts(coords_span center, coords_span axis, double radius, double a, double b)
+{
+    std::array<coords, 2> specpts{};
+    if (b > radius)
+    {
+        const double offset = a * sqrt(1 - pow(radius / b, 2));
+        specpts[0] = center + offset * axis;
+        specpts[1] = center - offset * axis;
+    }
+    return specpts;
+}
+
+std::array<Plane *, BOX_PLANE_NUM> to_plane_array(std::span<Plane *, BOX_PLANE_NUM> planes)
+{
+    std::array<Plane *, BOX_PLANE_NUM> result{};
+    for (int i = 0; i < BOX_PLANE_NUM; ++i)
+        result[i] = planes[i];
+    return result;
+}
+} // namespace
+
+Plane::Plane(std::span<const double, NDIM> norm, double offset) : Surface(), norm(to_array(norm)), offset(offset)
+{
+}
+
+Sphere::Sphere(std::span<const double, NDIM> center, double radius)
+    : Surface(), center(to_array(center)), radius(radius)
 {
     if (radius <= 0)
         throw std::invalid_argument("Sphere radius must be positive.");
-    vec_copy(center, this->center);
 }
 
 Cylinder::Cylinder(std::span<const double, NDIM> point, std::span<const double, NDIM> axis, double radius)
-    : Surface(), point{}, axis{}, radius(radius)
+    : Surface(), point(to_array(point)), axis(to_array(axis)), radius(radius)
 {
     if (radius <= 0)
         throw std::invalid_argument("Cylinder radius must be positive.");
-    vec_copy(point, this->point);
-    vec_copy(axis, this->axis);
 }
 
 RCC::RCC(Cylinder *cyl, Plane *top, Plane *bot) : Surface(), cyl(cyl), top(top), bot(bot)
 {
 }
 
-BOX::BOX(std::span<Plane *, BOX_PLANE_NUM> planes) : Surface(), planes{}
+BOX::BOX(std::span<Plane *, BOX_PLANE_NUM> planes) : Surface(), planes(to_plane_array(planes))
 {
-    for (int i = 0; i < BOX_PLANE_NUM; ++i)
-        this->planes[i] = planes[i];
 }
 
 Cone::Cone(std::span<const double, NDIM> apex, std::span<const double, NDIM> axis, double ta, int sheet)
-    : Surface(), apex{}, axis{}, ta(ta), sheet(sheet)
+    : Surface(), apex(to_array(apex)), axis(to_array(axis)), ta(ta), sheet(sheet)
 {
     if (ta <= 0)
         throw std::invalid_argument("Cone angle tangent must be positive.");
-    vec_copy(apex, this->apex);
-    vec_copy(axis, this->axis);
 }
 
 Torus::Torus(std::span<const double, NDIM> center, std::span<const double, NDIM> axis, double radius, double a,
              double b)
-    : Surface(), center{}, axis{}, radius(radius), a(a), b(b), degenerate(0), specpts{}
+    : Surface(), center(to_array(center)), axis(to_array(axis)), radius(radius), a(a), b(b),
+      degenerate(torus_degenerate(radius, b)), specpts(torus_specpts(center, axis, radius, a, b))
 {
     if (a <= 0 || b <= 0)
         throw std::invalid_argument("Torus minor radii must be positive.");
-    vec_copy(center, this->center);
-    vec_copy(axis, this->axis);
-    if (b > radius)
-    {
-        degenerate = 1;
-        const double offset = a * sqrt(1 - pow(radius / b, 2));
-        std::span<double, NDIM> top = specpts[0];
-        std::span<double, NDIM> bottom = specpts[1];
-        vec_copy(center, top);
-        vec_copy(center, bottom);
-        vec_axpy(offset, axis, top);
-        vec_axpy(-offset, axis, bottom);
-    }
 }
 
 GQuadratic::GQuadratic(std::span<const double, NDIM * NDIM> m, std::span<const double, NDIM> v, double k, double factor)
-    : Surface(), m{}, v{}, k(k), factor(factor)
+    : Surface(), m(to_array(m)), v(to_array(v)), k(k), factor(factor)
 {
-    for (int i = 0; i < NDIM; ++i)
-    {
-        this->v[i] = v[i];
-        for (int j = 0; j < NDIM; ++j)
-            this->m[i * NDIM + j] = m[i * NDIM + j];
-    }
 }
 
 void surface_test_points(const Surface *surf, size_t npts, const double *points, char *result)
@@ -276,27 +256,17 @@ void surface_test_points(const Surface *surf, size_t npts, const double *points,
 
 int Surface::test_box_corners(const Box &box) const
 {
-    // Test corner points of the box. If they have different senses,
-    // then surface definitely intersects the box.
+    // Test corner points of the box. Different senses mean the surface
+    // definitely intersects the box.
     char corner_tests[NCOR];
     surface_test_points(this, NCOR, box.corners[0].data(), corner_tests);
-    int mins = 1, maxs = -1;
 
-    for (int i = 0; i < NCOR; ++i)
-    {
-        // TODO @dvp: replace arithmetic with boolean logic and define early return from this cycle
-        if (corner_tests[i] < mins)
-            mins = corner_tests[i];
-        if (corner_tests[i] > maxs)
-            maxs = corner_tests[i];
-    }
-    // sign == 0 only if both -1 and +1 present in corner_tests.
-    int sign = mins + maxs;
-    if (sign == 2)
-        sign = 1;
-    else if (sign == -2)
-        sign = -1;
-    return sign;
+    // surface_test_points produces only +1 (positive sense) or -1 (negative).
+    const char first = corner_tests[0];
+    for (int i = 1; i < NCOR; ++i)
+        if (corner_tests[i] != first)
+            return 0;
+    return first;
 }
 
 bool Surface::is_box_test_conclusive(int & /*sign*/, const Box & /*box*/) const
@@ -372,7 +342,7 @@ int Surface::test_box_inconclusive(const Box &box, int sign) const
     nlopt_result opt_result;
 
     nlopt_opt opt;
-    opt = nlopt_create(NLOPT_LD_SLSQP, 3);
+    opt = nlopt_create(NLOPT_LD_SLSQP, NDIM);
 
     // @dvp observations:
     // 1) The following implies that the `box` is aligned in the surface coordinate system,
