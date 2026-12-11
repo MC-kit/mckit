@@ -193,12 +193,12 @@ extern "C" double surface_func(unsigned int n,  // Space dimension (NDIM)
     return surf->func(n, x, grad);
 }
 
-Plane::Plane(std::span<const double, NDIM> norm, double offset) : Surface(PLANE), norm{}, offset(offset)
+Plane::Plane(std::span<const double, NDIM> norm, double offset) : Surface(), norm{}, offset(offset)
 {
     vec_copy(norm, this->norm);
 }
 
-Sphere::Sphere(std::span<const double, NDIM> center, double radius) : Surface(SPHERE), center{}, radius(radius)
+Sphere::Sphere(std::span<const double, NDIM> center, double radius) : Surface(), center{}, radius(radius)
 {
     if (radius <= 0)
         throw std::invalid_argument("Sphere radius must be positive.");
@@ -206,7 +206,7 @@ Sphere::Sphere(std::span<const double, NDIM> center, double radius) : Surface(SP
 }
 
 Cylinder::Cylinder(std::span<const double, NDIM> point, std::span<const double, NDIM> axis, double radius)
-    : Surface(CYLINDER), point{}, axis{}, radius(radius)
+    : Surface(), point{}, axis{}, radius(radius)
 {
     if (radius <= 0)
         throw std::invalid_argument("Cylinder radius must be positive.");
@@ -214,18 +214,18 @@ Cylinder::Cylinder(std::span<const double, NDIM> point, std::span<const double, 
     vec_copy(axis, this->axis);
 }
 
-RCC::RCC(Cylinder *cyl, Plane *top, Plane *bot) : Surface(MRCC), cyl(cyl), top(top), bot(bot)
+RCC::RCC(Cylinder *cyl, Plane *top, Plane *bot) : Surface(), cyl(cyl), top(top), bot(bot)
 {
 }
 
-BOX::BOX(std::span<Plane *, BOX_PLANE_NUM> planes) : Surface(MBOX), planes{}
+BOX::BOX(std::span<Plane *, BOX_PLANE_NUM> planes) : Surface(), planes{}
 {
     for (int i = 0; i < BOX_PLANE_NUM; ++i)
         this->planes[i] = planes[i];
 }
 
 Cone::Cone(std::span<const double, NDIM> apex, std::span<const double, NDIM> axis, double ta, int sheet)
-    : Surface(CONE), apex{}, axis{}, ta(ta), sheet(sheet)
+    : Surface(), apex{}, axis{}, ta(ta), sheet(sheet)
 {
     if (ta <= 0)
         throw std::invalid_argument("Cone angle tangent must be positive.");
@@ -235,7 +235,7 @@ Cone::Cone(std::span<const double, NDIM> apex, std::span<const double, NDIM> axi
 
 Torus::Torus(std::span<const double, NDIM> center, std::span<const double, NDIM> axis, double radius, double a,
              double b)
-    : Surface(TORUS), center{}, axis{}, radius(radius), a(a), b(b), degenerate(0), specpts{}
+    : Surface(), center{}, axis{}, radius(radius), a(a), b(b), degenerate(0), specpts{}
 {
     if (a <= 0 || b <= 0)
         throw std::invalid_argument("Torus minor radii must be positive.");
@@ -255,7 +255,7 @@ Torus::Torus(std::span<const double, NDIM> center, std::span<const double, NDIM>
 }
 
 GQuadratic::GQuadratic(std::span<const double, NDIM * NDIM> m, std::span<const double, NDIM> v, double k, double factor)
-    : Surface(GQUADRATIC), m{}, v{}, k(k), factor(factor)
+    : Surface(), m{}, v{}, k(k), factor(factor)
 {
     for (int i = 0; i < NDIM; ++i)
     {
@@ -274,12 +274,12 @@ void surface_test_points(const Surface *surf, size_t npts, const double *points,
     }
 }
 
-int surface_test_box_corners(const Surface *surf, const Box *box)
+int Surface::test_box_corners(const Box &box) const
 {
     // Test corner points of the box. If they have different senses,
     // then surface definitely intersects the box.
     char corner_tests[NCOR];
-    surface_test_points(surf, NCOR, box->corners[0].data(), corner_tests);
+    surface_test_points(this, NCOR, box.corners[0].data(), corner_tests);
     int mins = 1, maxs = -1;
 
     for (int i = 0; i < NCOR; ++i)
@@ -299,52 +299,68 @@ int surface_test_box_corners(const Surface *surf, const Box *box)
     return sign;
 }
 
-bool is_sign_conclusive(const Surface *surf, const Box *box, int &sign)
+bool Surface::is_box_test_conclusive(int & /*sign*/, const Box & /*box*/) const
 {
-    // The test performed for the `box` corners is sufficient for the plane.
-    if (surf->type == PLANE)
-        return true;
-
-    // For convex surfaces sign < 0 (all corners are in the negative region) is
-    // also sufficient: the box is the convex hull of its corners, so it lies
-    // entirely in the (convex) negative region as well.
-    bool conclusive = false;
-
-    if (sign < 0)
-    {
-        switch (surf->type)
-        {
-        case SPHERE:
-        case CYLINDER:
-        case MBOX:
-        case MRCC:
-            conclusive = true;
-            break;
-        case CONE:
-            // A double cone (sheet == 0) consists of two nappes and is not
-            // convex, so the corner test is not sufficient in that case.
-            conclusive = static_cast<const Cone *>(surf)->sheet != 0;
-            break;
-        default:
-            break;
-        }
-    }
-
-    // Additional tests for degenerate torus.
-    if (!conclusive && surf->type == TORUS && static_cast<const Torus *>(surf)->degenerate)
-    {
-        int test_res[2];
-        box->test_points(2, static_cast<const Torus *>(surf)->specpts[0].data(), test_res);
-        if (test_res[0] == 1 || test_res[1] == 1)
-        {
-            sign = 0;
-            conclusive = true;
-        }
-    }
-    return conclusive;
+    // By default the corner test is not enough: the numerical optimization
+    // must refine it.
+    return false;
 }
 
-int surface_test_box_inconclusive(const Surface *surf, const Box *box, int sign)
+bool Plane::is_box_test_conclusive(int & /*sign*/, const Box & /*box*/) const
+{
+    // A plane divides the space: corners on one side put the whole box there.
+    return true;
+}
+
+bool Sphere::is_box_test_conclusive(int &sign, const Box & /*box*/) const
+{
+    // The inside of a sphere is convex, so all corners inside means the whole
+    // box is inside.
+    return sign < 0;
+}
+
+bool Cylinder::is_box_test_conclusive(int &sign, const Box & /*box*/) const
+{
+    // The inside of a cylinder is convex.
+    return sign < 0;
+}
+
+bool Cone::is_box_test_conclusive(int &sign, const Box & /*box*/) const
+{
+    // A double cone (sheet == 0) consists of two nappes and is not convex, so
+    // corners inside do not put the whole box inside.
+    return sign < 0 && sheet != 0;
+}
+
+bool Torus::is_box_test_conclusive(int &sign, const Box &box) const
+{
+    // A degenerate torus has special points that reveal an intersection.
+    if (!degenerate)
+        return false;
+
+    int test_res[2];
+    box.test_points(2, specpts[0].data(), test_res);
+    if (test_res[0] == 1 || test_res[1] == 1)
+    {
+        sign = 0;
+        return true;
+    }
+    return false;
+}
+
+bool RCC::is_box_test_conclusive(int &sign, const Box & /*box*/) const
+{
+    // A right circular cylinder is convex.
+    return sign < 0;
+}
+
+bool BOX::is_box_test_conclusive(int &sign, const Box & /*box*/) const
+{
+    // A box macrobody is convex.
+    return sign < 0;
+}
+
+int Surface::test_box_inconclusive(const Box &box, int sign) const
 {
     // General test. The purpose is to clarify if there is a point inside
     // the box with positive sense if all corner results are negative; or a
@@ -384,18 +400,18 @@ int surface_test_box_inconclusive(const Surface *surf, const Box *box, int sign)
     //    ```
     //    If a transformation is absent - it is IdentityTransformation
     //    If $T_s$ == $T_b$, then no transformation is required, and $s' == s$.
-    nlopt_set_lower_bounds(opt, box->lb.data());
-    nlopt_set_upper_bounds(opt, box->ub.data());
+    nlopt_set_lower_bounds(opt, box.lb.data());
+    nlopt_set_upper_bounds(opt, box.ub.data());
 
     if (sign > 0)
-        nlopt_set_min_objective(opt, surface_func, const_cast<Surface *>(surf));
+        nlopt_set_min_objective(opt, surface_func, const_cast<Surface *>(this));
     else
-        nlopt_set_max_objective(opt, surface_func, const_cast<Surface *>(surf));
+        nlopt_set_max_objective(opt, surface_func, const_cast<Surface *>(this));
 
     for (int i = 0; i < NDIM; ++i)
-        xtol[i] = box->dims[i] / 1000;
+        xtol[i] = box.dims[i] / 1000;
 
-    nlopt_add_inequality_mconstraint(opt, 6, box_ieqcons, (void *)box, nullptr);
+    nlopt_add_inequality_mconstraint(opt, 6, box_ieqcons, (void *)&box, nullptr);
     nlopt_set_stopval(opt, 0);
     nlopt_set_maxeval(opt, 1000); // TODO @dvp: consider passing this as configurable parameter.
     // nlopt_set_xtol_abs(opt, xtol);
@@ -406,7 +422,7 @@ int surface_test_box_inconclusive(const Surface *surf, const Box *box, int sign)
     bool inconclusive = false;
     for (int i = 0; i < NCOR; ++i)
     {
-        vec_copy(box->corners[i], x);
+        vec_copy(box.corners[i], x);
         opt_result = nlopt_optimize(opt, x, &opt_val);
         if (!std::isfinite(opt_val))
         {
@@ -441,39 +457,42 @@ int surface_test_box_inconclusive(const Surface *surf, const Box *box, int sign)
     return sign;
 }
 
-int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
+int Surface::test_box(const Box &box, bool *already_tested)
 {
-    std::lock_guard<std::mutex> lock(surf->cache_mutex);
+    std::lock_guard<std::mutex> lock(cache_mutex);
 
     if (already_tested != nullptr)
-        *already_tested = (surf->last_box == box->subdiv);
+        *already_tested = (last_box == box.subdiv);
 
-    if (surf->last_box != 0)
+    if (last_box != 0)
     {
-        int bc = box->is_in(surf->last_box);
+        int bc = box.is_in(last_box);
         // if it is the box already tested (bc == 0) then returns cached result;
         // if it is inner box - then returns cached result only if it is not 0.
         // For inner box result may be different.
-        if (bc == 0 || bc > 0 && surf->last_box_result != 0)
-            return surf->last_box_result;
+        if (bc == 0 || bc > 0 && last_box_result != 0)
+            return last_box_result;
     }
 
-    int sign = surface_test_box_corners(surf, box);
+    int sign = test_box_corners(box);
 
-    // The corner tests alone may already decide the answer.
-    // sign == 0 means both senses are present, so the surface definitely
-    // crosses the box.
-    bool conclusive = sign == 0 || is_sign_conclusive(surf, box, sign);
-
-    if (!conclusive)
-        sign = surface_test_box_inconclusive(surf, box, sign);
+    // sign == 0 means both senses are present: the surface definitely crosses
+    // the box. Otherwise the concrete surface may still prove that the corner
+    // result is final; if it cannot, refine it numerically.
+    if (sign != 0 && !is_box_test_conclusive(sign, box))
+        sign = test_box_inconclusive(box, sign);
 
     // Cache test result;
-    if (!(box->subdiv & HIGHEST_BIT))
+    if (!(box.subdiv & HIGHEST_BIT))
     {
-        surf->last_box = box->subdiv;
-        surf->last_box_result = sign;
+        last_box = box.subdiv;
+        last_box_result = sign;
     }
 
     return sign;
+}
+
+int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
+{
+    return surf->test_box(*box, already_tested);
 }

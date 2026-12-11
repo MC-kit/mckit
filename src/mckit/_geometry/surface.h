@@ -21,28 +21,14 @@ typedef struct GQuadratic GQuadratic;
 typedef struct RCC RCC;
 typedef struct BOX BOX;
 
-enum SurfType
-{
-    PLANE = 1,
-    SPHERE,
-    CYLINDER,
-    CONE,
-    TORUS,
-    GQUADRATIC,
-    MRCC,
-    MBOX
-};
-
 /// Base class of all surfaces.
 ///
-/// The concrete surface type is still available as `type`, because some
-/// algorithms (box tests, caching) need cheap type checks. The geometry
-/// function itself is virtual, so algorithms do not need a type switch.
+/// Behaviour that differs between surface kinds (the geometry function, the
+/// box-test shortcut, ...) is expressed with virtual methods, so algorithms do
+/// not need to switch on the concrete surface type.
 struct Surface
 {
-    explicit Surface(SurfType type) : type(type)
-    {
-    }
+    Surface() = default;
 
     Surface(const Surface &) = delete;
     Surface &operator=(const Surface &) = delete;
@@ -55,6 +41,18 @@ struct Surface
     /// @param x Point to be checked.
     /// @param grad Gradient - calculated if not nullptr.
     virtual double func(unsigned int n, const double *x, double *grad) const = 0;
+
+    /// Tests the box against this surface.
+    ///
+    /// @param box Box to test.
+    /// @param already_tested If not nullptr, receives true when @p box was the
+    ///        last box tested by this surface (before this call).
+    ///
+    /// @return
+    ///     0 - surface intersects the box;
+    ///    +1 - box lies on the positive side of surface;
+    ///    -1 - box lies on the negative side of surface.
+    virtual int test_box(const Box &box, bool *already_tested = nullptr);
 
     /// Drops the cached box test result.
     void reset_cache()
@@ -85,11 +83,31 @@ struct Surface
         last_box_result = result;
     }
 
-    SurfType type;           ///< surface type
     uint64_t last_box = 0;   ///< subdivision code of last tested box
     int last_box_result = 0; ///< last test_box result
     /// Guards last_box and last_box_result: box tests may run without the GIL.
     mutable std::mutex cache_mutex;
+
+  protected:
+    /// Tests the senses of the box corners.
+    ///
+    /// @return +1/-1 when all corners share the same sense, 0 when they differ.
+    int test_box_corners(const Box &box) const;
+
+    /// Refines an inconclusive corner test with a numerical optimization.
+    int test_box_inconclusive(const Box &box, int sign) const;
+
+    /// Tells whether the corner test result @p sign already determines the box
+    /// location, so the numerical optimization can be skipped.
+    ///
+    /// Derived classes override this with their geometric knowledge (convexity,
+    /// degenerate cases, ...). An override may refine @p sign - for example a
+    /// degenerate torus reports a definite intersection by setting it to 0.
+    ///
+    /// @param sign [in,out] non-zero corner test result.
+    /// @param box Box being tested.
+    /// @return true when @p sign is already the final result.
+    virtual bool is_box_test_conclusive(int &sign, const Box &box) const;
 };
 
 struct Plane : Surface
@@ -100,6 +118,9 @@ struct Plane : Surface
 
     std::array<double, NDIM> norm;
     double offset;
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Sphere : Surface
@@ -110,6 +131,9 @@ struct Sphere : Surface
 
     std::array<double, NDIM> center;
     double radius;
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Cylinder : Surface
@@ -121,6 +145,9 @@ struct Cylinder : Surface
     std::array<double, NDIM> point;
     std::array<double, NDIM> axis;
     double radius;
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Cone : Surface
@@ -133,6 +160,9 @@ struct Cone : Surface
     std::array<double, NDIM> axis;
     double ta;
     int sheet;
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Torus : Surface
@@ -148,6 +178,9 @@ struct Torus : Surface
     double b;
     char degenerate;
     std::array<std::array<double, NDIM>, 2> specpts; ///< Special points, if present.
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct GQuadratic : Surface
@@ -172,6 +205,9 @@ struct RCC : Surface
     Cylinder *cyl;
     Plane *top;
     Plane *bot;
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 /// Box macrobody: an intersection of six planes.
@@ -182,6 +218,9 @@ struct BOX : Surface
     double func(unsigned int n, const double *x, double *grad) const override;
 
     Plane *planes[BOX_PLANE_NUM];
+
+  protected:
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 // Methods //
