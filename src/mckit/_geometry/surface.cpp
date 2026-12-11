@@ -267,40 +267,24 @@ GQuadratic::GQuadratic(std::span<const double, NDIM * NDIM> m, std::span<const d
 
 void surface_test_points(const Surface *surf, size_t npts, const double *points, char *result)
 {
-    int i;
-    double fval;
-    for (i = 0; i < npts; ++i)
+    for (int i = 0; i < npts; ++i)
     {
-        fval = surf->func(NDIM, points + NDIM * i, nullptr);
+        double fval = surf->func(NDIM, points + NDIM * i, nullptr);
         result[i] = (int)copysign(1, fval);
     }
 }
 
-int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
+int surface_test_box_corners(const Surface *surf, const Box *box)
 {
-    std::lock_guard<std::mutex> lock(surf->cache_mutex);
-
-    if (already_tested != nullptr)
-        *already_tested = (surf->last_box == box->subdiv);
-
-    if (surf->last_box != 0)
-    {
-        int bc = box->is_in(surf->last_box);
-        // if it is the box already tested (bc == 0) then returns cached result;
-        // if it is inner box - then returns cached result only if it is not 0.
-        // For inner box result may be different.
-        if (bc == 0 || bc > 0 && surf->last_box_result != 0)
-            return surf->last_box_result;
-    }
-
-    // First, test corner points of the box. If they have different senses,
+    // Test corner points of the box. If they have different senses,
     // then surface definitely intersects the box.
     char corner_tests[NCOR];
     surface_test_points(surf, NCOR, box->corners[0].data(), corner_tests);
-    int mins = 1, maxs = -1, i;
+    int mins = 1, maxs = -1;
 
-    for (i = 0; i < NCOR; ++i)
+    for (int i = 0; i < NCOR; ++i)
     {
+        // TODO @dvp: replace arithmetic with boolean logic and define early return from this cycle
         if (corner_tests[i] < mins)
             mins = corner_tests[i];
         if (corner_tests[i] > maxs)
@@ -312,20 +296,21 @@ int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
         sign = 1;
     else if (sign == -2)
         sign = -1;
+    return sign;
+}
 
-    // The corner tests alone may already decide the answer.
-    // sign == 0 means both senses are present, so the surface definitely
-    // crosses the box.
-    bool conclusive = (sign == 0);
-
-    // The test performed above is sufficient for the plane.
-    if (!conclusive && surf->type == PLANE)
-        conclusive = true;
+bool is_sign_conclusive(const Surface *surf, const Box *box, int &sign)
+{
+    // The test performed for the `box` corners is sufficient for the plane.
+    if (surf->type == PLANE)
+        return true;
 
     // For convex surfaces sign < 0 (all corners are in the negative region) is
     // also sufficient: the box is the convex hull of its corners, so it lies
     // entirely in the (convex) negative region as well.
-    if (!conclusive && sign < 0)
+    bool conclusive = false;
+
+    if (sign < 0)
     {
         switch (surf->type)
         {
@@ -356,74 +341,132 @@ int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
             conclusive = true;
         }
     }
+    return conclusive;
+}
+
+int surface_test_box_inconclusive(const Surface *surf, const Box *box, int sign)
+{
+    // General test. The purpose is to clarify if there is a point inside
+    // the box with positive sense if all corner results are negative; or a
+    // point with nefative sense exists inside the box if all corner results
+    // are negative. SLSQP optimization method is used.
+    double x[NDIM];
+    double opt_val = std::numeric_limits<double>::quiet_NaN();
+    double xtol[NDIM];
+    nlopt_result opt_result;
+
+    nlopt_opt opt;
+    opt = nlopt_create(NLOPT_LD_SLSQP, 3);
+
+    // @dvp observations:
+    // 1) The following implies that the `box` is aligned in the surface coordinate system,
+    //    i.e box->ex, box->ey, and box->ez are the coordinate system orts:
+    //    [1, 0, 0], [0, 1, 0], [0, 0, 1]
+    //    TODO @dvp: assert the `box` is aligned
+    // 2) From the Box object we only need `lb` and `ub` data, probably we have to define
+    //    only this attributes in Box class, omitting `center` and widthes
+    // 3) Box ex, ey, ez is not complete definition of the Box object coordinate system.
+    //    These vectors only define rotation. To define Local Coordinate System we need
+    //    Transformation class with Rotation and Translation attributes. So:
+    //    TODO @dvp: move Transformation class from Python to C++ code.
+    //    If transformation is avaiable, we can include the `box` and `surf` local
+    //    coordinate system (LCS) in the context of this function, if they differ from
+    //    the global coordinate system (GCS).
+    //    LCS is defined with a Transformation. GCS - transformation is absent or IdentityTransformation.
+    //    If the case when LCS differ from GCS, we can transform the surface into the `box` coordinate system.
+    //    ```math
+    //    s' = T_b^{-1}*T_s*s,
+    //    where:
+    //    s - `surf` original surface
+    //    T_s - transformation to the `surf` local coordinate system
+    //    T_b - transformation to the `box` local coordinate system
+    //    s' - resulting surface
+    //    ```
+    //    If a transformation is absent - it is IdentityTransformation
+    //    If $T_s$ == $T_b$, then no transformation is required, and $s' == s$.
+    nlopt_set_lower_bounds(opt, box->lb.data());
+    nlopt_set_upper_bounds(opt, box->ub.data());
+
+    if (sign > 0)
+        nlopt_set_min_objective(opt, surface_func, const_cast<Surface *>(surf));
+    else
+        nlopt_set_max_objective(opt, surface_func, const_cast<Surface *>(surf));
+
+    for (int i = 0; i < NDIM; ++i)
+        xtol[i] = box->dims[i] / 1000;
+
+    nlopt_add_inequality_mconstraint(opt, 6, box_ieqcons, (void *)box, nullptr);
+    nlopt_set_stopval(opt, 0);
+    nlopt_set_maxeval(opt, 1000); // TODO @dvp: consider passing this as configurable parameter.
+    // nlopt_set_xtol_abs(opt, xtol);
+
+    // Because the problem is nonlinear, the points, where gradient is 0
+    // exist. To avoid such trap we start optimization from several points -
+    // box's corners.
+    bool inconclusive = false;
+    for (int i = 0; i < NCOR; ++i)
+    {
+        vec_copy(box->corners[i], x);
+        opt_result = nlopt_optimize(opt, x, &opt_val);
+        if (!std::isfinite(opt_val))
+        {
+            inconclusive = true;
+            continue;
+        }
+        if (sign * opt_val < 0)
+        {             // If sign and found opt_val have
+                      // different signs - the surface
+            sign = 0; // definitely intersects the box.
+            break;
+        }
+        if (opt_result == NLOPT_FAILURE || opt_result == NLOPT_INVALID_ARGS || opt_result == NLOPT_OUT_OF_MEMORY ||
+            opt_result == NLOPT_FORCED_STOP)
+        {
+            // The optimizer broke down, so the found value cannot prove
+            // that the whole box lies on one side of the surface.
+            // NLOPT_ROUNDOFF_LIMITED and the maxeval/max time stops are
+            // normal termination reasons: the returned value is still the
+            // best one found, so it is trusted below.
+            inconclusive = true;
+        }
+    }
+    nlopt_destroy(opt);
+
+    // A failed optimization must not be read as "no intersection": that
+    // would silently report an intersecting box as outside. Report
+    // "can intersect" instead, which only costs extra subdivision.
+    if (inconclusive && sign != 0)
+        sign = 0;
+
+    return sign;
+}
+
+int surface_test_box(Surface *surf, const Box *box, bool *already_tested)
+{
+    std::lock_guard<std::mutex> lock(surf->cache_mutex);
+
+    if (already_tested != nullptr)
+        *already_tested = (surf->last_box == box->subdiv);
+
+    if (surf->last_box != 0)
+    {
+        int bc = box->is_in(surf->last_box);
+        // if it is the box already tested (bc == 0) then returns cached result;
+        // if it is inner box - then returns cached result only if it is not 0.
+        // For inner box result may be different.
+        if (bc == 0 || bc > 0 && surf->last_box_result != 0)
+            return surf->last_box_result;
+    }
+
+    int sign = surface_test_box_corners(surf, box);
+
+    // The corner tests alone may already decide the answer.
+    // sign == 0 means both senses are present, so the surface definitely
+    // crosses the box.
+    bool conclusive = sign == 0 || is_sign_conclusive(surf, box, sign);
 
     if (!conclusive)
-    {
-        // General test. The purpose is to clarify if there is a point inside
-        // the box with positive sense if all corner results are negative; or a
-        // point with nefative sense exists inside the box if all corner results
-        // are negative. SLSQP optimization method is used.
-        double x[NDIM];
-        double opt_val = std::numeric_limits<double>::quiet_NaN();
-        double xtol[NDIM];
-        nlopt_result opt_result;
-
-        nlopt_opt opt;
-        opt = nlopt_create(NLOPT_LD_SLSQP, 3);
-        nlopt_set_lower_bounds(opt, box->lb.data());
-        nlopt_set_upper_bounds(opt, box->ub.data());
-
-        if (sign > 0)
-            nlopt_set_min_objective(opt, surface_func, surf);
-        else
-            nlopt_set_max_objective(opt, surface_func, surf);
-
-        for (i = 0; i < NDIM; ++i)
-            xtol[i] = box->dims[i] / 1000;
-
-        nlopt_add_inequality_mconstraint(opt, 6, box_ieqcons, (void *)box, nullptr);
-        nlopt_set_stopval(opt, 0);
-        nlopt_set_maxeval(opt, 1000); // TODO: consider passing this parameter.
-        // nlopt_set_xtol_abs(opt, xtol);
-
-        // Because the problem is nonlinear, the points, where gradient is 0
-        // exist. To avoid such trap we start optimization from several points -
-        // box's corners.
-        bool inconclusive = false;
-        for (i = 0; i < NCOR; ++i)
-        {
-            vec_copy(box->corners[i], x);
-            opt_result = nlopt_optimize(opt, x, &opt_val);
-            if (!std::isfinite(opt_val))
-            {
-                inconclusive = true;
-                continue;
-            }
-            if (sign * opt_val < 0)
-            {             // If sign and found opt_val have
-                          // different signs - the surface
-                sign = 0; // definitely intersects the box.
-                break;
-            }
-            if (opt_result == NLOPT_FAILURE || opt_result == NLOPT_INVALID_ARGS || opt_result == NLOPT_OUT_OF_MEMORY ||
-                opt_result == NLOPT_FORCED_STOP)
-            {
-                // The optimizer broke down, so the found value cannot prove
-                // that the whole box lies on one side of the surface.
-                // NLOPT_ROUNDOFF_LIMITED and the maxeval/max time stops are
-                // normal termination reasons: the returned value is still the
-                // best one found, so it is trusted below.
-                inconclusive = true;
-            }
-        }
-        nlopt_destroy(opt);
-
-        // A failed optimization must not be read as "no intersection": that
-        // would silently report an intersecting box as outside. Report
-        // "can intersect" instead, which only costs extra subdivision.
-        if (inconclusive && sign != 0)
-            sign = 0;
-    }
+        sign = surface_test_box_inconclusive(surf, box, sign);
 
     // Cache test result;
     if (!(box->subdiv & HIGHEST_BIT))
