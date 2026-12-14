@@ -79,7 +79,7 @@ def separate(tokens: list[str], sep: str = " ") -> list[str]:
     return sep_tokens
 
 
-def print_option(option: str, value: Any) -> list[str]:
+def print_option(option: str, value: Any) -> list[str]:  # noqa: PLR0911
     name = option[:3]
     par = option[3:]
     if name == "IMP" and (par in ("N", "P", "E")):
@@ -106,6 +106,16 @@ def print_option(option: str, value: Any) -> list[str]:
                 words.append(str(tr_name))
                 words.append(")")
         return words
+    if option == "TRCL":
+        tr_name = value.name()
+        if not tr_name:
+            # Inline transformations are printed with an asterisk, because
+            # ``Transformation.get_words`` emits rotation angles in degrees.
+            words = ["*TRCL=("]
+            words.extend(value.get_words())
+            words.append(")")
+            return words
+        return [f"TRCL={tr_name}"]
     if option in CELL_OPTIONS:
         return [f"{option}={value}"]  # resort to generic scalar option.
     raise ValueError(f"Not implemented option name: {option}")

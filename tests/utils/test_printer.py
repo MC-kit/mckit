@@ -5,6 +5,7 @@ import pytest
 import mckit.printer as m
 
 from mckit.printer import print_option
+from mckit.transformation import Transformation
 
 
 @pytest.mark.parametrize(
@@ -24,6 +25,31 @@ def test_parser_with_attributes(opt, val, expected):
 def test_print_option_not_implemented():
     with pytest.raises(ValueError, match="Not implemented option name"):
         print_option("XX", 1)
+
+
+def test_print_option_named_trcl():
+    tr = Transformation(translation=[1, 2, 3], name=5)
+
+    assert print_option("TRCL", tr) == ["TRCL=5"]
+
+
+def test_print_option_inline_trcl():
+    tr = Transformation(translation=[1, 2, 3])
+
+    assert "".join(print_option("TRCL", tr)) == "*TRCL=( 1 2 3)"
+
+
+def test_print_option_inline_trcl_with_rotation():
+    tr = Transformation(
+        translation=[1, 2, 3],
+        rotation=[30, 60, 90, 120, 30, 90, 90, 90, 0],
+        indegrees=True,
+    )
+
+    text = "".join(print_option("TRCL", tr))
+    assert text.startswith("*TRCL=( 1 2 3 ")
+    assert text.endswith(")")
+    assert "30" in text
 
 
 def test_print_card_limits():

@@ -1246,6 +1246,38 @@ def test_collect_transformations(case: str, expected: list[int]) -> None:
     assert actual == expected
 
 
+def test_trcl_round_trip(tmp_path) -> None:
+    """Named and inline TRCL attributes survive a save/parse round trip."""
+    case = textwrap.dedent(
+        """\
+        trcl test
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=(1 2 3)
+        3 0 -3 *TRCL=(4 5 6 30 60 90 120 30 90 90 90 0)
+
+        1 so 1
+        2 so 2
+        3 so 3
+
+        TR1 10 0 0
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "trcl.i"
+    u.save(out)
+    text = out.read_text()
+
+    assert "TRCL=1" in text
+    assert "*TRCL=( 1 2 3)" in text
+    assert "*TRCL=( 4 5 6 " in text
+
+    restored = from_file(out).universe
+    assert [c.name() for c in restored] == [c.name() for c in u]
+    assert [c.transformation for c in restored] == [c.transformation for c in u]
+    for cell in restored:
+        assert cell.transformation is not None
+
+
 def test_str(universe) -> None:
     assert str(universe(1)) == "Universe(name=0)"
 
