@@ -434,6 +434,20 @@ class Surface(Card, MaybeClose):
                 words.append(" ")
         return words
 
+    def mcnp_repr(self, pretty: bool = False) -> str:
+        """Get string representation of the surface.
+
+        An anonymous transformation cannot be referenced by a surface card, so
+        it is silently lost unless it is either named beforehand or baked into
+        the surface parameters. :meth:`Universe.save` names such
+        transformations, but a surface may also be printed directly. In that
+        case bake the transformation to preserve the geometry.
+        """
+        tr = self.transformation
+        if tr is not None and tr.name() is None and self._supports_lcs:
+            return self.apply_transformation().mcnp_repr(pretty)
+        return Card.mcnp_repr(self, pretty)
+
     def __getstate__(self):
         card_kwargs = self._card_options()
         if self._extra:

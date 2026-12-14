@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import sys
 import textwrap
 
@@ -1077,6 +1078,49 @@ def test_save(universe, case, box, tmp_path):
         test_a = univ.test_points(points)
         test_f = universes_expected[k].test_points(points)
         np.testing.assert_array_equal(test_f, test_a)
+
+
+def test_save_names_anonymous_surface_transformation(tmp_path, caplog):
+    tr = Transformation(translation=[5, 0, 0])
+    surface = Sphere([0, 0, 0], 1.0, transform=tr, name=1)
+    u = Universe([Body(Shape("S", surface), name=1)])
+    out = tmp_path / "anonymous-transformation.i"
+
+    with caplog.at_level(logging.INFO, logger="mckit.universe"):
+        u.save(out)
+
+    assert tr.name() == 1
+    assert "Assigned name TR1 to an anonymous transformation used by surface(s) 1" in caplog.text
+
+    text = out.read_text()
+    assert any(line.lstrip("*").startswith("TR1") for line in text.splitlines())
+
+    restored = from_file(out).universe
+    restored_surface = next(iter(restored.get_surfaces()))
+    assert restored_surface.transformation is not None
+    assert restored_surface.transformation.name() == 1
+    assert restored_surface._func([5, 0, 0])[0] == pytest.approx(-1.0)
+
+
+def test_save_reuses_name_of_equal_anonymous_transformation(tmp_path):
+    named = Transformation(translation=[5, 0, 0], name=42)
+    anonymous = Transformation(translation=[5, 0, 0])
+    u = Universe(
+        [
+            Body(Shape("S", Sphere([0, 0, 0], 1.0, transform=named, name=1)), name=1),
+            Body(Shape("S", Sphere([0, 0, 0], 2.0, transform=anonymous, name=2)), name=2),
+        ]
+    )
+    out = tmp_path / "equal-anonymous-transformation.i"
+
+    u.save(out)
+
+    assert anonymous.name() == 42
+    transformations = [
+        line for line in out.read_text().splitlines() if line.lstrip("*").startswith("TR")
+    ]
+    assert len(transformations) == 1
+    assert transformations[0].lstrip("*").startswith("TR42")
 
 
 @pytest.mark.parametrize(

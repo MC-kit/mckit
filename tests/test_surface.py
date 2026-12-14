@@ -3648,6 +3648,25 @@ def test_plane_reverse_preserves_lcs(transform):
         np.testing.assert_allclose(reversed_grad, -grad)
 
 
+def test_mcnp_repr_bakes_anonymous_transformation(transform):
+    surface = Sphere([0, 0, 0], 1.0, transform=transform, name=7)
+
+    assert transform.name() is None
+    assert surface.mcnp_repr() == surface.apply_transformation().mcnp_repr()
+
+
+def test_mcnp_repr_keeps_anonymous_transformation_geometry():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0]), name=1)
+
+    assert plane.mcnp_repr() == "1 PX 1"
+
+
+def test_mcnp_repr_keeps_named_transformation():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0], name=3), name=1)
+
+    assert plane.mcnp_repr() == "1 3 PX 0"
+
+
 def test_macrobody_children_are_baked():
     tr = Transformation(translation=[10, 0, 0])
 

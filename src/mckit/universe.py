@@ -36,6 +36,7 @@ __all__ = [
     "UniverseAnalyser",
     "cell_selector",
     "collect_transformations",
+    "name_anonymous_transformations",
     "produce_universes",
     "surface_selector",
 ]
@@ -731,6 +732,8 @@ class Universe:
     ):
         """Saves the universe into file."""
         # NOTE dvp: Don't try to resolve names here, the object shouldn't change on save() function.
+        # The only exception is anonymous surface transformations: a surface card references
+        # a transformation by number only, so the names are assigned right before output.
         # self.check_clashes()
 
         if check_clashes:
@@ -741,6 +744,7 @@ class Universe:
                 analyser.print_duplicates_map(stream=out)
                 raise NameClashError(out.getvalue())
 
+        name_anonymous_transformations(self)
         transformations_set = collect_transformations(self)
         transformations = sorted(transformations_set, key=_key) if transformations_set else None
         universes = self.get_universes()
@@ -1030,6 +1034,62 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> set[T
             on_unknown_acceptor(u)  # type: ignore[unreachable]
 
     return cast(set[Transformation], accept(universe, visit_universe))
+
+
+def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:
+    """Gives unused names to anonymous transformations used by surfaces.
+
+    Transformations retained as surface local coordinate systems are written to
+    MCNP as named `TR` cards, because a surface card references a transformation
+    by number only. This function assigns such names before output.
+
+    An anonymous transformation reuses the name of an already named
+    transformation with the same geometry, so equal transformations do not
+    produce duplicate cards. The transformations are renamed in place, which
+    keeps repeated saves stable.
+
+    Parameters
+    ----------
+    universe
+        The universe to scan, including the inner universes.
+
+    Returns
+    -------
+        Mapping from ``id()`` of a renamed transformation to its new name.
+    """
+    named = collect_transformations(universe)
+    name_by_value: dict[Transformation, Name] = {
+        tr: cast(Name, tr.name()) for tr in named if tr.name() is not None
+    }
+    next_name = max((int(n) for n in name_by_value.values()), default=0) + 1
+
+    anonymous: dict[int, tuple[Transformation, list[Name]]] = {}
+    for u in sorted(universe.get_universes(), key=_key):
+        for s in sorted(u.get_surfaces(), key=_key):
+            if not s._supports_lcs:  # macrobody children are baked for now
+                continue
+            tr = s.transformation
+            if tr is None or tr.name() is not None:
+                continue
+            _, surfaces = anonymous.setdefault(id(tr), (tr, []))
+            surfaces.append(cast(Name, s.name()))
+
+    assigned: dict[int, Name] = {}
+    for obj_id, (tr, surfaces) in anonymous.items():
+        name = name_by_value.get(tr)
+        if name is None:
+            name = cast(Name, next_name)
+            next_name += 1
+            name_by_value[tr] = name
+        tr.rename(name)
+        assigned[obj_id] = name
+        _LOG.info(
+            "Assigned name TR%s to an anonymous transformation used by surface(s) %s.",
+            name,
+            ", ".join(str(s) for s in surfaces),
+        )
+
+    return assigned
 
 
 # TODO dvp: it's possible to generalize visiting introducing class Visitor
