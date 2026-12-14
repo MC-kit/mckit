@@ -3019,15 +3019,24 @@ class TestBOX:
     )
     def test_init(self, transform, center, dirx, diry, dirz):
         surf = BOX(center, dirx, diry, dirz, transform=transform)
+        ac, adx, ady, adz = surf.get_params()
+        np.testing.assert_array_almost_equal(center, ac)
+        np.testing.assert_array_almost_equal(dirx, adx)
+        np.testing.assert_array_almost_equal(diry, ady)
+        np.testing.assert_array_almost_equal(dirz, adz)
+        assert surf.transformation == transform
+
+        baked = surf.apply_transformation()
+        assert baked.transformation is None
         c = transform.apply2point(center)
         dx = transform.apply2vector(dirx)
         dy = transform.apply2vector(diry)
         dz = transform.apply2vector(dirz)
-        ac, adx, ady, adz = surf.get_params()
-        np.testing.assert_array_almost_equal(c, ac)
-        np.testing.assert_array_almost_equal(dx, adx)
-        np.testing.assert_array_almost_equal(dy, ady)
-        np.testing.assert_array_almost_equal(dz, adz)
+        bc, bdx, bdy, bdz = baked.get_params()
+        np.testing.assert_array_almost_equal(c, bc)
+        np.testing.assert_array_almost_equal(dx, bdx)
+        np.testing.assert_array_almost_equal(dy, bdy)
+        np.testing.assert_array_almost_equal(dz, bdz)
 
     @pytest.mark.parametrize(
         "point, expected",
@@ -3080,7 +3089,8 @@ class TestBOX:
         dz = transform.apply2vector(dirz)
 
         surf_tr = surf.transform(transform)
-        ac, adx, ady, adz = surf_tr.get_params()
+        assert surf_tr.transformation == transform
+        ac, adx, ady, adz = surf_tr.apply_transformation().get_params()
         np.testing.assert_array_almost_equal(c, ac)
         np.testing.assert_array_almost_equal(dx, adx)
         np.testing.assert_array_almost_equal(dy, ady)
@@ -3189,12 +3199,20 @@ class TestRCC:
     )
     def test_init(self, transform, center, axis, radius):
         surf = RCC(center, axis, radius, transform=transform)
+        ac, axc, rc = surf.get_params()
+        np.testing.assert_array_almost_equal(center, ac)
+        np.testing.assert_array_almost_equal(axis, axc)
+        np.testing.assert_almost_equal(radius, rc)
+        assert surf.transformation == transform
+
+        baked = surf.apply_transformation()
+        assert baked.transformation is None
         c = transform.apply2point(center)
         a = transform.apply2vector(axis)
-        ac, axc, rc = surf.get_params()
-        np.testing.assert_array_almost_equal(c, ac)
-        np.testing.assert_array_almost_equal(a, axc)
-        np.testing.assert_almost_equal(radius, rc)
+        bc, bax, br = baked.get_params()
+        np.testing.assert_array_almost_equal(c, bc)
+        np.testing.assert_array_almost_equal(a, bax)
+        np.testing.assert_almost_equal(radius, br)
 
     @pytest.mark.parametrize(
         "point, expected",
@@ -3261,7 +3279,8 @@ class TestRCC:
         a = transform.apply2vector(axis)
 
         surf_tr = surf.transform(transform)
-        ac, ax, r = surf_tr.get_params()
+        assert surf_tr.transformation == transform
+        ac, ax, r = surf_tr.apply_transformation().get_params()
         np.testing.assert_array_almost_equal(c, ac)
         np.testing.assert_array_almost_equal(a, ax)
         np.testing.assert_almost_equal(radius, r)
@@ -3480,8 +3499,10 @@ def test_surfaces_is_close(a, b, expected):
         lambda **options: Cone([0, 0, 0], [0, 0, 1], 0.25, **options),
         lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
         lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
+        lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+        lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
     ],
-    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus"],
+    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus", "rcc", "box"],
 )
 def test_apply_transformation_of_delayed_transform(factory):
     tr = Transformation(translation=[0, 1, 0])
@@ -3502,8 +3523,10 @@ def test_apply_transformation_of_delayed_transform(factory):
         lambda **options: Cone([0, 0, 0], [0, 0, 1], 0.25, **options),
         lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
         lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
+        lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+        lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
     ],
-    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus"],
+    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus", "rcc", "box"],
 )
 def test_apply_transformation_by_default(factory):
     #  Transformation is implemented already at __init__, and no transformation is left in options
@@ -3514,8 +3537,39 @@ def test_apply_transformation_by_default(factory):
 def test_rcc_apply_transformation():
     rcc = RCC([-1, 1, -2], [2, 0, 0], 4.0)
     rcc.transformation = _tr_1
-    assert rcc.apply_transformation() is rcc
+    baked = rcc.apply_transformation()
+    assert baked is not rcc
+    assert baked.transformation is None
     assert rcc.transformation is _tr_1
+    _assert_same_geometry(rcc, baked)
+
+
+def test_box_apply_transformation():
+    box = BOX([-1, -2, -3], [2, 0, 0], [0, 4, 0], [0, 0, 6])
+    box.transformation = _tr_1
+    baked = box.apply_transformation()
+    assert baked is not box
+    assert baked.transformation is None
+    assert box.transformation is _tr_1
+    _assert_same_geometry(box, baked)
+
+
+def test_macrobody_equality_includes_transformation():
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0)
+    same = RCC([0, 0, 0], [2, 0, 0], 1.0)
+    assert rcc == same
+
+    rcc.transformation = _tr_1
+    assert rcc != same
+
+
+def test_macrobody_transform_combines_transformations():
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0, transform=_tr_1)
+    box = BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], transform=_tr_1)
+    expected = _tr_2.apply2transform(_tr_1)
+
+    assert rcc.transform(_tr_2).transformation == expected
+    assert box.transform(_tr_2).transformation == expected
 
 
 @pytest.mark.parametrize(
@@ -3589,8 +3643,20 @@ _LCS_FACTORIES = [
     lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
     lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
     lambda **options: Torus([0, 0, 0], [0, 0, 1], 1.0, 1.0, 1.5, **options),
+    lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+    lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
 ]
-_LCS_FACTORY_IDS = ["plane", "sphere", "cylinder", "cone", "gq", "torus", "degenerate-torus"]
+_LCS_FACTORY_IDS = [
+    "plane",
+    "sphere",
+    "cylinder",
+    "cone",
+    "gq",
+    "torus",
+    "degenerate-torus",
+    "rcc",
+    "box",
+]
 
 
 @pytest.mark.parametrize("factory", _LCS_FACTORIES, ids=_LCS_FACTORY_IDS)
@@ -3667,18 +3733,55 @@ def test_mcnp_repr_keeps_named_transformation():
     assert plane.mcnp_repr() == "1 3 PX 0"
 
 
-def test_macrobody_children_are_baked():
+def test_macrobody_mcnp_repr_bakes_anonymous_transformation():
+    rcc = RCC(
+        [0, 0, 0],
+        [2, 0, 0],
+        4.0,
+        transform=Transformation(translation=[10, 0, 0]),
+        name=1,
+    )
+    box = BOX(
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+        transform=Transformation(translation=[10, 0, 0]),
+        name=2,
+    )
+
+    assert rcc.mcnp_repr() == rcc.apply_transformation().mcnp_repr()
+    assert rcc.mcnp_repr() == "1 RCC 10 0 0 2 0 0 4 "
+    assert box.mcnp_repr() == box.apply_transformation().mcnp_repr()
+    assert box.mcnp_repr() == "2 BOX 10 0 0 1 0 0 0 1 0 0 0 1 "
+
+
+def test_macrobody_mcnp_repr_keeps_named_transformation():
+    rcc = RCC(
+        [0, 0, 0],
+        [2, 0, 0],
+        4.0,
+        transform=Transformation(translation=[10, 0, 0], name=5),
+        name=1,
+    )
+
+    assert rcc.mcnp_repr() == "1 5 RCC 0 0 0 2 0 0 4 "
+
+
+def test_macrobody_children_use_local_coordinates():
     tr = Transformation(translation=[10, 0, 0])
 
     rcc = RCC([0, 0, 0], [2, 0, 0], 4.0, transform=tr)
-    assert rcc.transformation is None
+    assert rcc.transformation == tr
     assert all(child.transformation is None for child in rcc.surfaces)
     assert rcc._func([11, 0, 0])[0] == pytest.approx(-1.0)
+    assert rcc.get_params()[0] == pytest.approx([0, 0, 0])
 
     box = BOX([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], transform=tr)
-    assert box.transformation is None
+    assert box.transformation == tr
     assert all(child.transformation is None for child in box.surfaces)
     assert box._func([10.5, 0.5, 0.5])[0] < 0.0
+    assert box.get_params()[0] == pytest.approx([0, 0, 0])
 
 
 def test_surface_modifier_accessor():

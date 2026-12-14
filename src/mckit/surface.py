@@ -299,11 +299,6 @@ class Surface(Card, MaybeClose):
 
     __slots__ = ()
 
-    #: Whether the surface geometry is aware of its local coordinate system.
-    #: Macrobody surfaces bake their transformation into their children for now
-    #: and therefore must not receive an additional macro-level LCS.
-    _supports_lcs: bool = True
-
     def __init__(
         self,
         name: Name | int | None = None,
@@ -341,9 +336,9 @@ class Surface(Card, MaybeClose):
     def transformation(self) -> Transformation | None:
         """The transformation, attached to this surface after its construction.
 
-        Primitive surfaces keep the transformation here as their local
-        coordinate system, so the geometry is evaluated in local coordinates.
-        Macrobody surfaces (RCC, BOX) still apply the transformation eagerly.
+        Primitive and macrobody surfaces keep the transformation here as their
+        local coordinate system, so the geometry is evaluated in local
+        coordinates.
 
         Use :meth:`apply_transformation` to get a baked copy whose geometry is
         expressed directly in the global coordinate system and whose
@@ -358,9 +353,6 @@ class Surface(Card, MaybeClose):
 
     def _sync_lcs(self) -> None:
         """Propagates the current transformation into the native geometry."""
-        if not self._supports_lcs:
-            self._set_lcs(None)
-            return
         tr = self._transformation
         self._set_lcs(None if tr is None else tr._geom)
 
@@ -427,7 +419,7 @@ class Surface(Card, MaybeClose):
         words.append(str(self.name()))
         words.append(" ")
         tr = self.transformation
-        if tr is not None and self._supports_lcs:
+        if tr is not None:
             tr_name = tr.name()
             if tr_name is not None:
                 words.append(str(tr_name))
@@ -444,7 +436,7 @@ class Surface(Card, MaybeClose):
         case bake the transformation to preserve the geometry.
         """
         tr = self.transformation
-        if tr is not None and tr.name() is None and self._supports_lcs:
+        if tr is not None and tr.name() is None:
             return self.apply_transformation().mcnp_repr(pretty)
         return Card.mcnp_repr(self, pretty)
 
@@ -474,12 +466,14 @@ def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
 class RCC(Surface, _RCC):
     __slots__ = (*SURFACE_SLOTS, "_hash")
 
-    _supports_lcs = False
-
     def __init__(self, center, direction, radius, **options):
         center = np.array(center)
         direction = np.array(direction)
+        _adopt_transform(options)
         opt_surf = options.copy()
+        # The children are specified in the macrobody local coordinate system,
+        # so they neither receive nor need the macrobody transformation.
+        opt_surf.pop("transformation", None)
         # TODO @dvp: assigning the names 1,2,3 to the surfaces looks like solution for a protype.
         #    we'd better to keep these surfaces anonymous and assign the names on output, when necessary.
         #    Necessary cases:
@@ -487,19 +481,20 @@ class RCC(Surface, _RCC):
         #      2) find other cases
         opt_surf["name"] = 1
         norm = np.array(direction) / np.linalg.norm(direction)
-        cyl = Cylinder(center, norm, radius, **opt_surf).apply_transformation()
+        cyl = Cylinder(center, norm, radius, **opt_surf)
         center2 = center + direction
         offset2 = -np.dot(norm, center2).item()
         offset3 = np.dot(norm, center).item()
         opt_surf["name"] = 2
-        plane2 = Plane(norm, offset2, **opt_surf).apply_transformation()
+        plane2 = Plane(norm, offset2, **opt_surf)
         opt_surf["name"] = 3
-        plane3 = Plane(-norm, offset3, **opt_surf).apply_transformation()
+        plane3 = Plane(-norm, offset3, **opt_surf)
         _RCC.__init__(self, cyl, plane2, plane3)
-        options.pop("transform", None)
         Surface.__init__(self, **options)
         self._sync_lcs()
         self._hash = hash(cyl) ^ hash(plane2) ^ hash(plane3)
+        if self._transformation is not None:
+            self._hash ^= hash(self._transformation)
 
     def surface(self, number: int):
         args = self.surfaces
@@ -508,6 +503,7 @@ class RCC(Surface, _RCC):
         raise ValueError(f"There is no such surface in macrobody: {number}")
 
     def get_params(self):
+        """Gets center, direction, and radius in the macrobody local coordinate system."""
         args = self.surfaces
         center = args[0]._pt - args[2]._k * args[0]._axis * np.dot(args[0]._axis, args[2]._v)
         direction = -(args[1]._k + args[2]._k) * args[1]._v
@@ -538,17 +534,37 @@ class RCC(Surface, _RCC):
 
         Returns
         -------
-            New RCC shape with the transformation stored in options.
+            New RCC shape with the combined transformation stored as its local
+            coordinate system.
         """
+        if tr is None:
+            return self
+        tr = self.combine_transformations(tr)
         center, direction, radius = self.get_params()
-        # TODO(dvp): What if `self` already has transformation?
-        #            For instance, if the method `transform` already was applied once
-        #            or we removed applying transformation on initialization.
-        #            Should we apply the both transformation on new one?
-        return RCC(center, direction, radius, transform=tr)
+        return RCC(
+            center,
+            direction,
+            radius,
+            name=self._name,
+            transform=tr,
+            modifier=self._modifier,
+            **(self._extra or {}),
+        )
 
-    def apply_transformation(self) -> Surface:
-        return self
+    def apply_transformation(self) -> RCC:
+        tr = self.transformation
+        if tr is None:
+            return self
+        center, direction, radius = self.get_params()
+        return RCC(
+            tr.apply2point(center),
+            tr.apply2vector(direction),
+            radius,
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(drop_original=True),
+        )
 
     def is_close_to(
         self, other: object, estimator: Callable[[Any, Any], bool] = DEFAULT_TOLERANCE_ESTIMATOR
@@ -564,7 +580,7 @@ class RCC(Surface, _RCC):
     def __eq__(self, other) -> bool:
         if not isinstance(other, RCC):
             return False
-        return self.surfaces == other.surfaces
+        return self.surfaces == other.surfaces and self.transformation == other.transformation
 
     def __getstate__(self):
         surf_state = Surface.__getstate__(self)
@@ -598,13 +614,12 @@ class BOX(Surface, _BOX):
 
     __slots__ = (*SURFACE_SLOTS, "_hash")
 
-    _supports_lcs = False
-
     def __init__(self, center, dir_x, dir_y, dir_z, **options):
         dir_x = np.array(dir_x)
         dir_y = np.array(dir_y)
         dir_z = np.array(dir_z)
         center = np.array(center)
+        _adopt_transform(options)
         center2 = center + dir_x + dir_y + dir_z
         len_x = np.linalg.norm(dir_x)
         len_y = np.linalg.norm(dir_y)
@@ -619,28 +634,45 @@ class BOX(Surface, _BOX):
         offset_2y = -np.dot(norm_y, center2).item()
         offset_2z = -np.dot(norm_z, center2).item()
         opt_surf = options.copy()
+        # The children are specified in the macrobody local coordinate system,
+        # so they neither receive nor need the macrobody transformation.
+        opt_surf.pop("transformation", None)
         opt_surf["name"] = 1
-        surf1 = Plane(norm_x, offset_2x, **opt_surf).apply_transformation()
+        surf1 = Plane(norm_x, offset_2x, **opt_surf)
         opt_surf["name"] = 2
-        surf2 = Plane(-norm_x, offset_x, **opt_surf).apply_transformation()
+        surf2 = Plane(-norm_x, offset_x, **opt_surf)
         opt_surf["name"] = 3
-        surf3 = Plane(norm_y, offset_2y, **opt_surf).apply_transformation()
+        surf3 = Plane(norm_y, offset_2y, **opt_surf)
         opt_surf["name"] = 4
-        surf4 = Plane(-norm_y, offset_y, **opt_surf).apply_transformation()
+        surf4 = Plane(-norm_y, offset_y, **opt_surf)
         opt_surf["name"] = 5
-        surf5 = Plane(norm_z, offset_2z, **opt_surf).apply_transformation()
+        surf5 = Plane(norm_z, offset_2z, **opt_surf)
         opt_surf["name"] = 6
-        surf6 = Plane(-norm_z, offset_z, **opt_surf).apply_transformation()
+        surf6 = Plane(-norm_z, offset_z, **opt_surf)
         _BOX.__init__(self, surf1, surf2, surf3, surf4, surf5, surf6)
-        options.pop("transform", None)
         Surface.__init__(self, **options)
         self._sync_lcs()
         self._hash = (
             hash(surf1) ^ hash(surf2) ^ hash(surf3) ^ hash(surf4) ^ hash(surf5) ^ hash(surf6)
         )
+        if self._transformation is not None:
+            self._hash ^= hash(self._transformation)
 
-    def apply_transformation(self) -> Surface:
-        raise NotImplementedError
+    def apply_transformation(self) -> BOX:
+        tr = self.transformation
+        if tr is None:
+            return self
+        center, dir_x, dir_y, dir_z = self.get_params()
+        return BOX(
+            tr.apply2point(center),
+            tr.apply2vector(dir_x),
+            tr.apply2vector(dir_y),
+            tr.apply2vector(dir_z),
+            name=self._name,
+            modifier=self._modifier,
+            **(self._extra or {}),
+            **self._card_options(drop_original=True),
+        )
 
     def is_close_to(
         self, other: object, estimator: Callable[[Any, Any], bool] = DEFAULT_TOLERANCE_ESTIMATOR
@@ -664,7 +696,7 @@ class BOX(Surface, _BOX):
             return False
         args_this = self.surfaces
         args_other = other.surfaces
-        return args_this == args_other
+        return args_this == args_other and self.transformation == other.transformation
 
     @staticmethod
     def _get_plane_intersection(s1, s2, s3) -> npt.NDArray[np.float64]:
@@ -676,6 +708,7 @@ class BOX(Surface, _BOX):
         return np.linalg.solve(matrix, vector)
 
     def get_params(self):
+        """Gets center and edge vectors in the macrobody local coordinate system."""
         args = self.surfaces
         center = self._get_plane_intersection(args[1], args[3], args[5])
         point2 = self._get_plane_intersection(args[0], args[2], args[4])
@@ -705,7 +738,7 @@ class BOX(Surface, _BOX):
             words.append(" ")
         return words
 
-    def transform(self, tr: Transformation):
+    def transform(self, tr: Transformation) -> BOX:
         """Transforms the shape.
 
         Args:
@@ -713,10 +746,23 @@ class BOX(Surface, _BOX):
 
         Returns
         -------
-            New shape.
+            New BOX shape with the combined transformation stored as its local
+            coordinate system.
         """
+        if tr is None:
+            return self
+        tr = self.combine_transformations(tr)
         center, dir_x, dir_y, dir_z = self.get_params()
-        return BOX(center, dir_x, dir_y, dir_z, transform=tr)
+        return BOX(
+            center,
+            dir_x,
+            dir_y,
+            dir_z,
+            name=self._name,
+            transform=tr,
+            modifier=self._modifier,
+            **(self._extra or {}),
+        )
 
     def __getstate__(self):
         surf_state = Surface.__getstate__(self)

@@ -1066,8 +1066,6 @@ def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:
     anonymous: dict[int, tuple[Transformation, list[Name]]] = {}
     for u in sorted(universe.get_universes(), key=_key):
         for s in sorted(u.get_surfaces(), key=_key):
-            if not s._supports_lcs:  # macrobody children are baked for now
-                continue
             tr = s.transformation
             if tr is None or tr.name() is not None:
                 continue

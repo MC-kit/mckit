@@ -16,7 +16,7 @@ from mckit.body import Body, Card, Shape
 from mckit.box import Box
 from mckit.material import Composition, Element, Material
 from mckit.parser import ParseResult, from_file, from_text
-from mckit.surface import Sphere, Surface, create_surface
+from mckit.surface import RCC, Sphere, Surface, create_surface
 from mckit.transformation import Transformation
 from mckit.universe import (
     NameClashError,
@@ -1100,6 +1100,27 @@ def test_save_names_anonymous_surface_transformation(tmp_path, caplog):
     assert restored_surface.transformation is not None
     assert restored_surface.transformation.name() == 1
     assert restored_surface._func([5, 0, 0])[0] == pytest.approx(-1.0)
+
+
+def test_save_names_anonymous_macrobody_transformation(tmp_path, caplog):
+    tr = Transformation(translation=[10, 0, 0])
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0, transform=tr, name=1)
+    u = Universe([Body(Shape("S", rcc), name=1)])
+    out = tmp_path / "anonymous-macrobody.i"
+
+    with caplog.at_level(logging.INFO, logger="mckit.universe"):
+        u.save(out)
+
+    assert tr.name() == 1
+    text = out.read_text()
+    assert "1 1 RCC 0 0 0 2 0 0 1 " in text
+    assert any(line.lstrip("*").startswith("TR1") for line in text.splitlines())
+
+    restored = from_file(out).universe
+    restored_rcc = next(iter(restored.get_surfaces()))
+    assert restored_rcc.transformation is not None
+    assert restored_rcc.transformation.name() == 1
+    assert restored_rcc._func([10.5, 0, 0])[0] < 0.0
 
 
 def test_save_reuses_name_of_equal_anonymous_transformation(tmp_path):
