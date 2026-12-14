@@ -267,7 +267,7 @@ def calc_z_rotation(theta: float) -> NPFloatArray:
 
     Returns
     -------
-        numpy presentation of the rotation matrix
+        NumPy presentation of the rotation matrix
     """
     _cos = np.cos(theta)
     _sin = np.sin(theta)

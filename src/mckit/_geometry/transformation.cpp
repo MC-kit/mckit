@@ -174,6 +174,21 @@ coords Transformation::apply2vector(coords_span v) const
     return mat_vec(u, v);
 }
 
+coords Transformation::inverse_apply2point(coords_span p) const
+{
+    return mat_vec(transpose(u), p - t);
+}
+
+coords Transformation::inverse_apply2vector(coords_span v) const
+{
+    return mat_vec(transpose(u), v);
+}
+
+bool Transformation::is_identity() const
+{
+    return is_identity_rotation && t[0] == 0.0 && t[1] == 0.0 && t[2] == 0.0;
+}
+
 std::pair<coords, double> Transformation::apply2plane(coords_span v, double k) const
 {
     const coords rotated = mat_vec(u, v);

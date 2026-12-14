@@ -43,6 +43,15 @@ struct Transformation
     coords apply2point(coords_span p) const;
     coords apply2vector(coords_span v) const;
 
+    /// Maps a point from the parent frame into the local frame.
+    coords inverse_apply2point(coords_span p) const;
+
+    /// Maps a vector from the parent frame into the local frame.
+    coords inverse_apply2vector(coords_span v) const;
+
+    /// True when the transformation leaves every point unchanged.
+    bool is_identity() const;
+
     std::pair<coords, double> apply2plane(coords_span v, double k) const;
 
     std::tuple<std::array<double, NDIM * NDIM>, coords, double> apply2gq(std::span<const double, NDIM * NDIM> m,

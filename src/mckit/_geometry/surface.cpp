@@ -14,9 +14,9 @@
  */
 
 /// Calculates deviation of point x from the plane.
-double Plane::func(unsigned int n,     // Space dimension (must be NDIM)
-                   const double *x,    // Point to be checked
-                   double *grad) const // Gradient - calculated if not NULL
+double Plane::func_local(unsigned int n,     // Space dimension (must be NDIM)
+                         const double *x,    // Point to be checked
+                         double *grad) const // Gradient - calculated if not NULL
 {
     if (grad != nullptr)
     {
@@ -26,7 +26,7 @@ double Plane::func(unsigned int n,     // Space dimension (must be NDIM)
 }
 
 /// Calculates deviation of point x from the sphere.
-double Sphere::func(unsigned int n, const double *x, double *grad) const
+double Sphere::func_local(unsigned int n, const double *x, double *grad) const
 {
     const std::span<const double, NDIM> x_span(x, NDIM);
     auto delta = x_span - center;
@@ -38,7 +38,7 @@ double Sphere::func(unsigned int n, const double *x, double *grad) const
     return norm_l2_square(delta) - pow(radius, 2);
 }
 
-double Cylinder::func(unsigned int n, const double *x, double *grad) const
+double Cylinder::func_local(unsigned int n, const double *x, double *grad) const
 {
     const coords a = std::span<const double, NDIM>(x, NDIM) - point;
     const double an = vec_dot(a, axis);
@@ -47,7 +47,7 @@ double Cylinder::func(unsigned int n, const double *x, double *grad) const
     return vec_dot(a, a) - pow(an, 2) - pow(radius, 2);
 }
 
-double RCC::func(unsigned int n, const double *x, double *grad) const
+double RCC::func_local(unsigned int n, const double *x, double *grad) const
 {
     double gcyl[NDIM];
     double gtop[NDIM];
@@ -86,7 +86,7 @@ double RCC::func(unsigned int n, const double *x, double *grad) const
     return result;
 }
 
-double BOX::func(unsigned int n, const double *x, double *grad) const
+double BOX::func_local(unsigned int n, const double *x, double *grad) const
 {
     double gp[NDIM * BOX_PLANE_NUM];
     double result[BOX_PLANE_NUM];
@@ -109,7 +109,7 @@ double BOX::func(unsigned int n, const double *x, double *grad) const
     return result[index];
 }
 
-double Cone::func(unsigned int n, const double *x, double *grad) const
+double Cone::func_local(unsigned int n, const double *x, double *grad) const
 {
     const coords a = std::span<const double, NDIM>(x, NDIM) - apex;
     double an = vec_dot(a, axis);
@@ -120,7 +120,7 @@ double Cone::func(unsigned int n, const double *x, double *grad) const
     return vec_dot(a, a) - pow(an, 2) * (1 + ta);
 }
 
-double GQuadratic::func(unsigned int n, const double *x, double *grad) const
+double GQuadratic::func_local(unsigned int n, const double *x, double *grad) const
 {
     const std::span<const double, NDIM> x_span(x, NDIM);
     if (grad != nullptr)
@@ -139,7 +139,7 @@ double clip_negative_values(double value)
     return (value > 0.0) ? value : 0.0;
 }
 
-double Torus::func(unsigned int n, const double *x, double *grad) const
+double Torus::func_local(unsigned int n, const double *x, double *grad) const
 {
     const coords p = std::span<const double, NDIM>(x, NDIM) - center;
     const double pn = vec_dot(p, axis);
@@ -308,8 +308,12 @@ bool Torus::is_box_test_conclusive(int &sign, const Box &box) const
     if (!degenerate)
         return false;
 
+    // The special points are stored in the torus local frame, while the box
+    // is given in global coordinates.
+    coords points[2] = {lcs_.apply2point(specpts[0]), lcs_.apply2point(specpts[1])};
+
     int test_res[2];
-    box.test_points(2, specpts[0].data(), test_res);
+    box.test_points(2, points[0].data(), test_res);
     if (test_res[0] == 1 || test_res[1] == 1)
     {
         sign = 0;
@@ -334,8 +338,8 @@ int Surface::test_box_inconclusive(const Box &box, int sign) const
 {
     // General test. The purpose is to clarify if there is a point inside
     // the box with positive sense if all corner results are negative; or a
-    // point with nefative sense exists inside the box if all corner results
-    // are negative. SLSQP optimization method is used.
+    // point with negative sense exists inside the box if all corner results
+    // are positive. SLSQP optimization method is used.
     double x[NDIM];
     double opt_val = std::numeric_limits<double>::quiet_NaN();
     double xtol[NDIM];

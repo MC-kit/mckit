@@ -13,8 +13,6 @@ import numpy as np
 
 import mckit
 
-
-# noinspection PyUnresolvedReferences
 from mckit.geometry import BOX as _BOX
 from mckit.geometry import EX, EY, EZ, ORIGIN
 from mckit.geometry import RCC as _RCC
@@ -269,6 +267,21 @@ def _create_plane(
     return Plane(params[:3], -params[3], modifier=modifier, **options)
 
 
+def _adopt_transform(options: dict[str, Any]) -> None:
+    """Moves the ``transform`` option into the surface transformation slot.
+
+    The surface constructors accept ``transform`` for compatibility with the
+    historical eager-baking API. The transformation is now stored as the local
+    coordinate system instead of being applied to the parameters.
+    """
+    tr = options.pop("transform", None)
+    if tr is None:
+        return
+    if not isinstance(tr, Transformation):
+        raise TypeError
+    options["transformation"] = tr
+
+
 class Surface(Card, MaybeClose):
     """Base class for all surface classes.
 
@@ -285,6 +298,11 @@ class Surface(Card, MaybeClose):
     """
 
     __slots__ = ()
+
+    #: Whether the surface geometry is aware of its local coordinate system.
+    #: Macrobody surfaces bake their transformation into their children for now
+    #: and therefore must not receive an additional macro-level LCS.
+    _supports_lcs: bool = True
 
     def __init__(
         self,
@@ -323,17 +341,32 @@ class Surface(Card, MaybeClose):
     def transformation(self) -> Transformation | None:
         """The transformation, attached to this surface after its construction.
 
-        Transformations, passed to surface constructors, are applied to
-        the geometry immediately and are not stored here.
-        In the future, transformations won't be applied on surface initialization,
-        but stored here and kept intact until a cell, referring to the surface,
-        is modified.
+        Primitive surfaces keep the transformation here as their local
+        coordinate system, so the geometry is evaluated in local coordinates.
+        Macrobody surfaces (RCC, BOX) still apply the transformation eagerly.
+
+        Use :meth:`apply_transformation` to get a baked copy whose geometry is
+        expressed directly in the global coordinate system and whose
+        transformation is ``None``.
         """
         return self._transformation
 
     @transformation.setter
     def transformation(self, tr: Transformation | None) -> None:
         self._transformation = tr
+        self._sync_lcs()
+
+    def _sync_lcs(self) -> None:
+        """Propagates the current transformation into the native geometry."""
+        if not self._supports_lcs:
+            self._set_lcs(None)
+            return
+        tr = self._transformation
+        self._set_lcs(None if tr is None else tr._geometry())
+
+    if TYPE_CHECKING:
+
+        def _set_lcs(self, transformation: Any) -> None: ...
 
     @property
     def modifier(self) -> str | None:
@@ -393,7 +426,12 @@ class Surface(Card, MaybeClose):
             words.append(mod)
         words.append(str(self.name()))
         words.append(" ")
-        # TODO dvp: add transformations processing in Universe.
+        tr = self.transformation
+        if tr is not None and self._supports_lcs:
+            tr_name = tr.name()
+            if tr_name is not None:
+                words.append(str(tr_name))
+                words.append(" ")
         return words
 
     def __getstate__(self):
@@ -422,6 +460,8 @@ def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
 class RCC(Surface, _RCC):
     __slots__ = (*SURFACE_SLOTS, "_hash")
 
+    _supports_lcs = False
+
     def __init__(self, center, direction, radius, **options):
         center = np.array(center)
         direction = np.array(direction)
@@ -444,6 +484,7 @@ class RCC(Surface, _RCC):
         _RCC.__init__(self, cyl, plane2, plane3)
         options.pop("transform", None)
         Surface.__init__(self, **options)
+        self._sync_lcs()
         self._hash = hash(cyl) ^ hash(plane2) ^ hash(plane3)
 
     def surface(self, number: int):
@@ -520,6 +561,7 @@ class RCC(Surface, _RCC):
         args, hash_value, surf_state = state
         Surface.__setstate__(self, surf_state)
         _RCC.__init__(self, *args)
+        self._sync_lcs()
         self._hash = hash_value
 
     def copy(self):
@@ -541,6 +583,8 @@ class BOX(Surface, _BOX):
     """Macrobody BOX surface."""
 
     __slots__ = (*SURFACE_SLOTS, "_hash")
+
+    _supports_lcs = False
 
     def __init__(self, center, dir_x, dir_y, dir_z, **options):
         dir_x = np.array(dir_x)
@@ -576,6 +620,7 @@ class BOX(Surface, _BOX):
         _BOX.__init__(self, surf1, surf2, surf3, surf4, surf5, surf6)
         options.pop("transform", None)
         Surface.__init__(self, **options)
+        self._sync_lcs()
         self._hash = (
             hash(surf1) ^ hash(surf2) ^ hash(surf3) ^ hash(surf4) ^ hash(surf5) ^ hash(surf6)
         )
@@ -668,6 +713,7 @@ class BOX(Surface, _BOX):
         args, hash_value, surf_state = state
         Surface.__setstate__(self, surf_state)
         _BOX.__init__(self, *args)
+        self._sync_lcs()
         self._hash = hash_value
 
     def copy(self):
@@ -701,11 +747,7 @@ class Plane(Surface, _Plane):
     def __init__(self, normal: ArrayLike, offset: float, **options: Any) -> None:
         v = np.asarray(normal, dtype=np.float64)
         k = offset
-        tr = options.pop("transform", None)
-        if tr:
-            if not isinstance(tr, Transformation):
-                raise TypeError
-            v, k = tr.apply2plane(v, k)
+        _adopt_transform(options)
         v, is_ort = internalize_ort(v)
         if not is_ort:
             length = np.linalg.norm(v)
@@ -719,9 +761,9 @@ class Plane(Surface, _Plane):
         )
         Surface.__init__(self, **options)
         _Plane.__init__(self, v, k)
+        self._sync_lcs()
         # self._hash = compute_hash(self._k, self._v, self.transformation)
 
-    # noinspection PyTypeChecker
     def round(self):
         result = self.apply_transformation()
         k_digits = significant_digits(
@@ -763,6 +805,7 @@ class Plane(Surface, _Plane):
             **self._card_options(),
         )
         _Plane.__init__(instance, self._v, self._k)
+        instance._sync_lcs()
         return instance
 
     def apply_transformation(self) -> Plane:
@@ -790,8 +833,15 @@ class Plane(Surface, _Plane):
         instance = Plane.__new__(Plane)
         instance._k_digits = self._k_digits
         instance._v_digits = self._v_digits
-        Surface.__init__(instance, self._name, modifier=self._modifier, **(self._extra or {}))
+        Surface.__init__(
+            instance,
+            self._name,
+            transformation=self._transformation,
+            modifier=self._modifier,
+            **(self._extra or {}),
+        )
         _Plane.__init__(instance, -self._v, -self._k)
+        instance._sync_lcs()
         return instance
 
     def mcnp_words(self, pretty: bool = False) -> list[str]:
@@ -862,7 +912,6 @@ class Plane(Surface, _Plane):
         return round_array(self._v, self._v_digits)
 
 
-# noinspection PyProtectedMember,PyTypeChecker
 class Sphere(Surface, _Sphere):
     """Sphere surface class.
 
@@ -880,10 +929,11 @@ class Sphere(Surface, _Sphere):
 
     __slots__ = (*SURFACE_SLOTS, "_center_digits", "_radius_digits")
 
-    def __init__(self, center: npt.NDArray[np.float64], radius: float, **options: Any) -> None:
-        tr: Transformation | None = options.pop("transform", None)
-        center = tr.apply2point(center) if tr else np.asarray(center, dtype=float)
-        radius = float(radius)
+    def __init__(self, center: ArrayLike, radius: float, **options: Any) -> None:
+        _adopt_transform(options)
+        center = np.asarray(center, dtype=np.float64)
+        if not isinstance(radius, float):
+            radius = float(radius)
         Surface.__init__(self, **options)
         self._center_digits = significant_array(
             np.array(center), constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
@@ -892,6 +942,7 @@ class Sphere(Surface, _Sphere):
             radius, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
         )
         _Sphere.__init__(self, center, radius)
+        self._sync_lcs()
 
     def __getstate__(self):
         return self._center, self._radius, Surface.__getstate__(self)
@@ -916,6 +967,7 @@ class Sphere(Surface, _Sphere):
             **self._card_options(),
         )
         _Sphere.__init__(instance, self._center, self._radius)
+        instance._sync_lcs()
         return instance
 
     def __hash__(self):
@@ -983,10 +1035,12 @@ class Sphere(Surface, _Sphere):
         return round_scalar(self._radius, self._radius_digits)
 
     def transform(self, tr):
+        if tr is None:
+            return self
         return Sphere(
             self._center,
             self._radius,
-            transform=tr,
+            transform=self.combine_transformations(tr),
             name=self._name,
             modifier=self._modifier,
             **(self._extra or {}),
@@ -1056,12 +1110,7 @@ class Cylinder(Surface, _Cylinder):
     ) -> None:
         pt = np.asarray(pt, dtype=np.float64)
         axis = np.asarray(axis, dtype=np.float64)
-        tr = options.pop("transform", None)
-        if tr:
-            if not isinstance(tr, Transformation):
-                raise TypeError
-            pt = tr.apply2point(pt)
-            axis = tr.apply2vector(axis)
+        _adopt_transform(options)
         axis /= np.linalg.norm(axis)
         max_dir = np.argmax(np.abs(axis))
         if axis[max_dir] < 0:
@@ -1078,6 +1127,7 @@ class Cylinder(Surface, _Cylinder):
         )
         Surface.__init__(self, **options)
         _Cylinder.__init__(self, pt, axis, radius)
+        self._sync_lcs()
 
     def copy(self):
         instance = Cylinder.__new__(Cylinder)
@@ -1093,6 +1143,7 @@ class Cylinder(Surface, _Cylinder):
             **self._card_options(),
         )
         _Cylinder.__init__(instance, self._pt, self._axis, self._radius)
+        instance._sync_lcs()
         return instance
 
     def __repr__(self) -> str:
@@ -1143,11 +1194,13 @@ class Cylinder(Surface, _Cylinder):
         return round_scalar(self._radius, self._radius_digits)
 
     def transform(self, tr):
+        if tr is None:
+            return self
         return Cylinder(
             self._pt,
             self._axis,
             self._radius,
-            transform=tr,
+            transform=self.combine_transformations(tr),
             name=self._name,
             modifier=self._modifier,
             **(self._extra or {}),
@@ -1290,10 +1343,7 @@ class Cone(Surface, _Cone):
         sheet: int = 0,
         **options,
     ) -> None:
-        tr: Transformation | None = options.pop("transform", None)
-        if tr:
-            apex = tr.apply2point(apex)
-            axis = tr.apply2vector(axis)
+        _adopt_transform(options)
         axis = np.asarray(axis, dtype=float)
         axis /= np.linalg.norm(axis)
         max_dir = np.argmax(np.abs(axis))
@@ -1310,6 +1360,7 @@ class Cone(Surface, _Cone):
         Surface.__init__(self, **options)
         _Cone.__init__(self, apex, axis, t2, sheet)
         self._t2_digits = significant_digits(self._t2, constants.FLOAT_TOLERANCE)
+        self._sync_lcs()
 
     def apply_transformation(self) -> Cone:
         tr = self.transformation
@@ -1353,6 +1404,7 @@ class Cone(Surface, _Cone):
             **self._card_options(),
         )
         _Cone.__init__(instance, self._apex, self._axis, t2, self._sheet)
+        instance._sync_lcs()
         return instance
 
     def __repr__(self):
@@ -1409,6 +1461,9 @@ class Cone(Surface, _Cone):
         return round_scalar(self._t2, self._t2_digits)
 
     def transform(self, tr):
+        if tr is None:
+            return self
+        tr = self.combine_transformations(tr)
         cone = Cone(
             self._apex,
             self._axis,
@@ -1534,9 +1589,7 @@ class GQuadratic(Surface, _GQuadratic):
     def __init__(self, m: ArrayLike, v: ArrayLike, k: float, **options):
         m = np.asarray(m, dtype=np.float64)
         v = np.asarray(v, dtype=np.float64)
-        tr: Transformation | None = options.pop("transform", None)
-        if tr:
-            m, v, k = tr.apply2gq(m, v, k)
+        _adopt_transform(options)
         eigenvalues = np.linalg.eigvalsh(m)
         factor = 1.0 / np.max(np.abs(eigenvalues))
         self._m_digits = significant_array(
@@ -1550,6 +1603,7 @@ class GQuadratic(Surface, _GQuadratic):
         )
         Surface.__init__(self, **options)
         _GQuadratic.__init__(self, m, v, k, factor)
+        self._sync_lcs()
 
     def copy(self) -> GQuadratic:
         instance = GQuadratic.__new__(GQuadratic)
@@ -1565,6 +1619,7 @@ class GQuadratic(Surface, _GQuadratic):
             **self._card_options(),
         )
         _GQuadratic.__init__(instance, self._m, self._v, self._k, self._factor)
+        instance._sync_lcs()
         return instance
 
     def __hash__(self) -> int:
@@ -1613,11 +1668,13 @@ class GQuadratic(Surface, _GQuadratic):
         )
 
     def transform(self, tr) -> GQuadratic:
+        if tr is None:
+            return self
         return GQuadratic(
             self._m,
             self._v,
             self._k,
-            transform=tr,
+            transform=self.combine_transformations(tr),
             name=self._name,
             modifier=self._modifier,
             **(self._extra or {}),
@@ -1709,10 +1766,7 @@ class Torus(Surface, _Torus):
     ) -> None:
         center = np.asarray(center, dtype=float)
         axis = np.asarray(axis, dtype=float)
-        tr: Transformation | None = options.pop("transform", None)
-        if tr:
-            center = tr.apply2point(center)
-            axis = tr.apply2vector(axis)
+        _adopt_transform(options)
         axis /= np.linalg.norm(axis)
         max_dir = np.argmax(np.abs(axis))
         if axis[max_dir] < 0:
@@ -1728,6 +1782,7 @@ class Torus(Surface, _Torus):
         self._b_digits = significant_digits(b, constants.FLOAT_TOLERANCE)
         Surface.__init__(self, **options)
         _Torus.__init__(self, center, axis, r, a, b)
+        self._sync_lcs()
 
     def copy(self):
         instance = Torus.__new__(Torus)
@@ -1745,6 +1800,7 @@ class Torus(Surface, _Torus):
             **self._card_options(),
         )
         _Torus.__init__(instance, self._center, self._axis, self._R, self._a, self._b)
+        instance._sync_lcs()
         return instance
 
     def __hash__(self):
@@ -1804,13 +1860,15 @@ class Torus(Surface, _Torus):
         )
 
     def transform(self, tr: Transformation) -> Torus:
+        if tr is None:
+            return self
         return Torus(
             self._center,
             self._axis,
             self._R,
             self._a,
             self._b,
-            transform=tr,
+            transform=self.combine_transformations(tr),
             name=self._name,
             modifier=self._modifier,
             **(self._extra or {}),

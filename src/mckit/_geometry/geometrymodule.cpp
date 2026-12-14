@@ -1,4 +1,5 @@
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 
 #include <numpy/arrayobject.h>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -369,7 +371,16 @@ NB_MODULE(geometry, m)
                 const double value = surface.func(NDIM, x.data(), grad);
                 return nb::make_tuple(value, make_array_1d(grad, NDIM));
             },
-            "point"_a, SURF_FUNC_DOC);
+            "point"_a, SURF_FUNC_DOC)
+        .def(
+            "_set_lcs",
+            [](Surface &surface, std::optional<Transformation> transformation) {
+                if (transformation.has_value())
+                    surface.set_lcs(*transformation);
+                else
+                    surface.set_lcs(Transformation::identity());
+            },
+            "transformation"_a, "Set the local coordinate system (None for the global system).");
 
     nb::class_<Plane, Surface>(m, "Plane", "Plane class")
         .def(
