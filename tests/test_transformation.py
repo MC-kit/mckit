@@ -6,6 +6,8 @@ import pytest
 from mckit.geometry import ORIGIN
 from mckit.transformation import IDENTITY_ROTATION, Transformation, calc_z_rotation
 
+from tests import pass_through_pickle
+
 
 @pytest.mark.parametrize(
     "args, rot, offset",
@@ -395,3 +397,21 @@ def test_calc_z_rotation():
     np.testing.assert_array_almost_equal(actual, expected)
     # Zero rotation angle gives the identity matrix
     np.testing.assert_array_almost_equal(calc_z_rotation(0.0), IDENTITY_ROTATION)
+
+
+def test_pickle_roundtrip_preserves_geometry():
+    tr = Transformation(
+        translation=[1, 2, -3],
+        rotation=[30, 60, 90, 120, 30, 90, 90, 90, 0],
+        indegrees=True,
+        name=7,
+        comment=["test"],
+    )
+
+    restored = pass_through_pickle(tr)
+
+    assert restored == tr
+    assert restored.name() == tr.name()
+    assert restored.get_words() == tr.get_words()
+    np.testing.assert_array_equal(restored._u, tr._u)
+    np.testing.assert_array_equal(restored._t, tr._t)

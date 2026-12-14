@@ -164,6 +164,24 @@ const Transformation &Transformation::identity()
     return result;
 }
 
+Transformation Transformation::from_normalized(coords_span translation, std::span<const double, NDIM * NDIM> rotation)
+{
+    Transformation result(translation);
+    result.u = to_array(rotation);
+    result.is_identity_rotation = is_identity_matrix(rotation);
+    return result;
+}
+
+std::array<double, NDIM * NDIM> Transformation::rotation_degrees() const
+{
+    constexpr double RADIANS_TO_DEGREES = 180.0 / std::numbers::pi;
+    std::array<double, NDIM * NDIM> result{};
+    for (size_t i = 0; i < NDIM; ++i)
+        for (size_t j = 0; j < NDIM; ++j)
+            result[i * NDIM + j] = std::acos(u[j * NDIM + i]) * RADIANS_TO_DEGREES;
+    return result;
+}
+
 coords Transformation::apply2point(coords_span p) const
 {
     return mat_vec(u, p) + t;

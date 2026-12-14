@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 __all__ = ["IDENTITY_ROTATION", "Transformation", "calc_z_rotation"]
 
 IDENTITY_ROTATION: Final[NPFloatArray] = np.eye(3, dtype=np.float64)
-RADIANS_TO_DEGREES = 180.0 / np.pi
 
 
 # noinspection GrazieInspection
@@ -73,7 +72,7 @@ class Transformation(Card, MaybeClose):
         Reverses this transformation, and returns the result.
     """
 
-    __slots__ = (*CARD_SLOTS, "_t", "_u", "_identity", "_hash")
+    __slots__ = (*CARD_SLOTS, "_geom", "_hash")
 
     def __init__(
         self,
@@ -88,15 +87,32 @@ class Transformation(Card, MaybeClose):
         Card.__init__(self, name, **card_kwargs, **extra)
         translation = _get_translation_as_array(translation)
         self._check_translation(translation)
-        geometry = _GeometryTransformation(translation, rotation, indegrees, inverted)
-        self._u = np.array(geometry.u, dtype=np.float64)
-        self._t = np.array(geometry.t, dtype=np.float64)
-        self._identity = bool(geometry.is_identity_rotation)
+        self._geom = _GeometryTransformation(translation, rotation, indegrees, inverted)
         self._hash = compute_hash(self._t, self._u)
 
-    def _geometry(self) -> _GeometryTransformation:
-        """Returns the native object used for the geometry computations."""
-        return _GeometryTransformation(self._t, self._u, False, False)
+    @staticmethod
+    def _from_native(geometry: _GeometryTransformation) -> Transformation:
+        """Wraps an already built native transformation."""
+        instance = Transformation.__new__(Transformation)
+        Card.__init__(instance)
+        instance._geom = geometry
+        instance._hash = compute_hash(instance._t, instance._u)
+        return instance
+
+    @property
+    def _t(self) -> NPFloatArray:
+        """Translation vector of the transformation."""
+        return self._geom.t
+
+    @property
+    def _u(self) -> NPFloatArray:
+        """Rotation matrix of the transformation."""
+        return self._geom.u
+
+    @property
+    def _identity(self) -> bool:
+        """Whether the rotation is the identity matrix."""
+        return self._geom.is_identity_rotation
 
     def _check_translation(self, translation: ndarray[tuple[Any, ...], dtype[float64]]) -> None:
         if translation.shape != (3,):
@@ -118,7 +134,7 @@ class Transformation(Card, MaybeClose):
             words.append(" ")
             words.append(f"{v:.10g}")  # TODO dvp: check if precision 13 is necessary
         if not self._identity:
-            for v in np.arccos(self._u.transpose().ravel()) * RADIANS_TO_DEGREES:
+            for v in self._geom.rotation_degrees():
                 words.append(" ")
                 words.append(f"{v:.10g}")
         return words
@@ -152,7 +168,7 @@ class Transformation(Card, MaybeClose):
             k : float
                 Free term of GQ surface equation in the main coordinate system.
         """
-        return self._geometry().apply2gq(m1, v1, k1)
+        return self._geom.apply2gq(m1, v1, k1)
 
     def apply2plane(self, v1: NPFloatArray, k1: float) -> tuple[NPFloatArray, float]:
         """Gets parameters of plane surface in the main coordinate system.
@@ -169,7 +185,7 @@ class Transformation(Card, MaybeClose):
                  normal to the plane surface in the main coordinate system.
             - k, Free term of plane surface equation in the main coordinate system.
         """
-        return self._geometry().apply2plane(v1, k1)
+        return self._geom.apply2plane(v1, k1)
 
     def apply2point(self, p1: NPFloatArray) -> NPFloatArray:
         """Gets coordinates of point p1 in the main coordinate system.
@@ -183,7 +199,7 @@ class Transformation(Card, MaybeClose):
         -------
             Coordinates of the point(s) in the main coordinate system.
         """
-        return self._geometry().apply2point(p1)
+        return self._geom.apply2point(p1)
 
     def apply2vector(self, v1: NPFloatArray) -> NPFloatArray:
         """Gets coordinates of vector v1 in the main coordinate system.
@@ -195,7 +211,7 @@ class Transformation(Card, MaybeClose):
         -------
             Coordinates of the vector(s) in the main coordinate system.
         """
-        return self._geometry().apply2vector(v1)
+        return self._geom.apply2vector(v1)
 
     def apply2transform(self, tr: Transformation) -> Transformation:
         """Gets new transformation.
@@ -212,8 +228,8 @@ class Transformation(Card, MaybeClose):
         -------
             New transformation - the result.
         """
-        result = self._geometry().apply2transform(tr._geometry())
-        return Transformation(translation=result.t, rotation=result.u)
+        result = self._geom.apply2transform(tr._geom)
+        return self._from_native(result)
 
     def reverse(self) -> Transformation:
         """Reverses this transformation.
@@ -224,8 +240,8 @@ class Transformation(Card, MaybeClose):
         -------
             Reversed version of this transformation.
         """
-        result = self._geometry().reverse()
-        return Transformation(translation=result.t, rotation=result.u)
+        result = self._geom.reverse()
+        return self._from_native(result)
 
     def is_close_to(
         self, other: object, estimator: EstimatorType = DEFAULT_TOLERANCE_ESTIMATOR
@@ -236,6 +252,28 @@ class Transformation(Card, MaybeClose):
         if not isinstance(other, Transformation):
             return False
         return estimator((self._t, self._u), (other._t, other._u))
+
+    def __getstate__(self):
+        return (
+            self._t,
+            self._u,
+            self._name,
+            self._original,
+            self._comment,
+            self._comment_above,
+            self._extra,
+            self._hash,
+        )
+
+    def __setstate__(self, state):
+        t, u, name, original, comment, comment_above, extra, hash_value = state
+        self._name = name
+        self._original = original
+        self._comment = comment
+        self._comment_above = comment_above
+        self._extra = extra
+        self._hash = hash_value
+        self._geom = _GeometryTransformation._from_normalized(t, u)
 
     def __hash__(self) -> int:
         return self._hash

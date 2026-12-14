@@ -40,8 +40,21 @@ struct Transformation
     /// Identity transformation.
     static const Transformation &identity();
 
+    /// Creates a transformation from already-normalized data.
+    ///
+    /// The rotation matrix is copied as is and is not orthonormalized again.
+    /// This is used to restore a transformation from serialized data without
+    /// drifting in the last bits of the matrix.
+    static Transformation from_normalized(coords_span translation, std::span<const double, NDIM * NDIM> rotation);
+
     coords apply2point(coords_span p) const;
     coords apply2vector(coords_span v) const;
+
+    /// Rotation angles in degrees, laid out like the MCNP `*TR` parameters.
+    ///
+    /// The values are the arccosines of the transposed rotation matrix in
+    /// row-major order (that is, the columns of `u`, one after another).
+    std::array<double, NDIM * NDIM> rotation_degrees() const;
 
     /// Maps a point from the parent frame into the local frame.
     coords inverse_apply2point(coords_span p) const;

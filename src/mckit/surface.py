@@ -362,7 +362,7 @@ class Surface(Card, MaybeClose):
             self._set_lcs(None)
             return
         tr = self._transformation
-        self._set_lcs(None if tr is None else tr._geometry())
+        self._set_lcs(None if tr is None else tr._geom)
 
     if TYPE_CHECKING:
 

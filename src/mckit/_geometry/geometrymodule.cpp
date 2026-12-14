@@ -240,6 +240,17 @@ NB_MODULE(geometry, m)
         .def_prop_ro("t", [](const Transformation &tr) { return make_array_1d(tr.t.data(), NDIM); })
         .def_prop_ro("u", [](const Transformation &tr) { return make_array_2d(tr.u.data(), NDIM, NDIM); })
         .def_prop_ro("is_identity_rotation", [](const Transformation &tr) { return tr.is_identity_rotation; })
+        .def_static(
+            "_from_normalized",
+            [](nb::object translation, nb::object rotation) {
+                return Transformation::from_normalized(as_dbl_vec(translation), as_matrix_c(rotation));
+            },
+            "translation"_a, "rotation"_a)
+        .def("rotation_degrees",
+             [](const Transformation &tr) {
+                 const auto degrees = tr.rotation_degrees();
+                 return make_array_1d(degrees.data(), NDIM * NDIM);
+             })
         .def(
             "apply2point", [](const Transformation &tr, nb::handle p) { return apply_points(tr, p, true); }, "p"_a)
         .def(
