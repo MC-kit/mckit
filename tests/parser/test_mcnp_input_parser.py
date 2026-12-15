@@ -364,3 +364,28 @@ def test_complementary_cell_reference_resolved_in_second_pass(data, cd_tmpdir) -
         #   The desired result is to be
         #   ..., r"^1\s+0\s+-10\s#2$", "#-marked cell is to be printed in the cell 1 spec"
     )
+
+
+def test_cell_geometry_expression_order_preserved(tmp_path) -> None:
+    """Reading and saving a model keeps the original CSG argument order."""
+    text = """order
+1 0 -10 20 30 imp:n=1
+2 0 40 : -50 60 : 70 imp:n=1
+
+10 so 10
+20 so 20
+30 so 30
+40 so 40
+50 so 50
+60 so 60
+70 so 70
+"""
+    result = from_text(text)
+    out = tmp_path / "order.mcnp"
+    result.universe.save(out)
+
+    lines = out.read_text(encoding="utf-8").splitlines()
+    first_cell = next(line for line in lines if line.startswith("1 "))
+    second_cell = next(line for line in lines if line.startswith("2 "))
+    assert first_cell.split() == ["1", "0", "-10", "20", "30"]
+    assert second_cell.strip() == "2 0 40:-50 60:70"
