@@ -350,6 +350,8 @@ class Surface(Card, MaybeClose):
 
     @transformation.setter
     def transformation(self, tr: Transformation | None) -> None:
+        # TODO @dvp: do we actually need Surface setters? Do we need it to be mutable?
+        # If not, we could simplify transformation Python-C++ synchronization.
         self._transformation = tr
         self._sync_lcs()
 
@@ -359,8 +361,16 @@ class Surface(Card, MaybeClose):
         self._set_lcs(None if tr is None else tr._geom)
 
     if TYPE_CHECKING:
-
+        # @dvp
+        # The method is defined in C++ extension Surface class,
+        # but inherited only in Python Surface derived classes,
+        # so, this is just a fix to make type checkers happy:
         def _set_lcs(self, transformation: Any) -> None: ...
+
+        # TODO @dvp: this deffered transformation transfer to C++
+        # requires call to _set_lcs() after every Surface.__init__() call.
+        # Check why cannot Python Surface inherit from C++ Surface?
+        # Is there some nanobind constraint? Is MRU too complicated?
 
     @property
     def modifier(self) -> str | None:
