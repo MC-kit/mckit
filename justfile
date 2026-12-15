@@ -52,7 +52,6 @@ export JUST_LOG := log
 @clean:
     #!/bin/bash
     dirs_to_clean=(
-        ".benchmarks"
         ".cache"
         ".eggs"
         ".mypy_cache"
@@ -172,18 +171,32 @@ export JUST_LOG := log
 # check correct typing at runtime
 [group('test')]
 typeguard *args:
-    @uv run --no-dev --group test --group typeguard pytest --typeguard-packages=src {{ args }}
+    uv run --no-dev --group test --group typeguard pytest --typeguard-packages=src {{ args }}
+
+# create local benchmark baseline
+[group('test')]
+@benchmark-baseline:
+    uv run --no-dev --group test pytest benchmarks -n0 --benchmark-enable --benchmark-json=.cache/benchmarks/baseline.json
+
+# compare benchmark with local baseline
+[group('test')]
+@benchmark-compare:
+    #!/bin/bash
+    uv run --no-dev --group test pytest benchmarks -n0 --benchmark-enable --benchmark-json=.cache/benchmarks/current.json
+    uv run python tools/compare_benchmarks.py \
+        --baseline .cache/benchmarks/baseline.json \
+        --current .cache/benchmarks/current.json \
+        --output becnhmarks-report.md \
+        --threshold 15
+    uv run python tools/check_regressions.py \
+        --baseline .cache/benchmarks/baseline.json --current .cache/benchmarks/current.json \
+        --threshold 20 --sigma 3
 
 # ruff check and format
 [group('style')]
 @ruff:
     ruff check --fix src tests
     ruff format src tests
-
-# # Run pre-commit on all files
-# [group('style')]
-# @pre-commit:
-#     uv run --no-dev --group pre-commit pre-commit run --show-diff-on-failure --color=always --all-files
 
 # Run prek on all files
 [group('style')]
