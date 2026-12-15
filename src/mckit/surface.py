@@ -84,8 +84,10 @@ def create_surface(kind: str, *_params: float, modifier: str | None = None, **op
     modifier
         Surface modifier, like '*' or '+'.
     Keyword arguments
-        The surface options; in particular, transform - transformation
-        instance to be applied to the surface being created.
+        The surface options; in particular, `transformation` (or its
+        compatibility alias `transform`) - the local coordinate system attached
+        to the surface being created. It is stored as-is and not baked into
+        `_params`; use :meth:`Surface.apply_transformation` for a baked copy.
 
     Returns
     -------
@@ -802,7 +804,8 @@ class Plane(Surface, _Plane):
     normal: The normal to the plane being created.
     offset: Free term.
     options:  Dictionary of surface's options. Possible values:
-              transform = transformation to be applied to this plane.
+              transform = transformation defining the local coordinate
+                          system of this plane.
     """
 
     __slots__ = (*SURFACE_SLOTS, "_k_digits", "_v_digits")
@@ -986,8 +989,8 @@ class Sphere(Surface, _Sphere):
         The radius of the sphere.
     options : dict
         Dictionary of surface's options. Possible values:
-            transform = transformation to be applied to the sphere being
-                             created. Transformation instance.
+            transform = transformation defining the local coordinate
+                        system of the sphere being created.
     """
 
     __slots__ = (*SURFACE_SLOTS, "_center_digits", "_radius_digits")
@@ -1158,8 +1161,8 @@ class Cylinder(Surface, _Cylinder):
         Cylinder's radius.
     options : dict
         Dictionary of surface's options. Possible values:
-            transform = transformation to be applied to the cylinder being
-                             created. Transformation instance.
+            transform = transformation defining the local coordinate
+                        system of the cylinder being created.
     """
 
     __slots__ = (*SURFACE_SLOTS, "_axis_digits", "_pt_digits", "_radius_digits")
@@ -1392,8 +1395,8 @@ class Cone(Surface, _Cone):
         Cone's sheet.
     options : dict
         Dictionary of surface's options. Possible values:
-            transform = transformation to be applied to the cone being
-                             created. Transformation instance.
+            transform = transformation defining the local coordinate
+                        system of the cone being created.
     """
 
     __slots__ = (*SURFACE_SLOTS, "_axis_digits", "_apex_digits", "_t2_digits")
@@ -1643,8 +1646,8 @@ class GQuadratic(Surface, _GQuadratic):
         Free term.
     options : dict
         Dictionary of surface's options. Possible values:
-            transform = transformation to be applied to the surface being
-                             created. Transformation instance.
+            transform = transformation defining the local coordinate
+                        system of the surface being created.
     """
 
     __slots__ = (*SURFACE_SLOTS, "_m_digits", "_v_digits", "_k_digits")
@@ -1811,8 +1814,8 @@ class Torus(Surface, _Torus):
         Radius perpendicular to torus axis.
     options : dict
         Dictionary of surface's options. Possible values:
-            transform = transformation to be applied to the torus being
-                             created. Transformation instance.
+            transform = transformation defining the local coordinate
+                        system of the torus being created.
     """
 
     __slots__ = (
