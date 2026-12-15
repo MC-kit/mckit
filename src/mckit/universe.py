@@ -8,7 +8,6 @@ import sys
 
 from collections import defaultdict
 from collections.abc import Callable, Container, Generator, Iterable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
 from io import StringIO
@@ -25,7 +24,6 @@ from .box import GLOBAL_BOX, Box
 from .material import Composition, Material
 from .surface import Plane, Surface
 from .transformation import Transformation
-from .utils import accept, on_unknown_acceptor
 
 if TYPE_CHECKING:
     from .types import NPFloat64Array, NPInt32Array
@@ -746,7 +744,11 @@ class Universe:
 
         name_anonymous_transformations(self)
         transformations_set = collect_transformations(self)
-        transformations = sorted(transformations_set, key=_key) if transformations_set else None
+        transformations = (
+            sorted({cast(Name, t.name()): t for t in transformations_set}.values(), key=_key)
+            if transformations_set
+            else None
+        )
         universes = self.get_universes()
         cells: list[Body] = []
         surfaces: list[Surface] = []
@@ -962,78 +964,46 @@ def produce_universes(cells: Iterable[Body]) -> Universe:
     return top_universe
 
 
-def collect_transformations(universe: Universe, recursive: bool = True) -> set[Transformation]:
-    def add_surface_transformation(aggregator: set[Transformation], surface: Surface) -> None:
-        transformation = surface.transformation
-        if transformation and transformation.name():
-            aggregator.add(transformation)
+def collect_transformations(universe: Universe, recursive: bool = True) -> list[Transformation]:
+    """Collects named transformations referenced by the model.
 
-    def at_surface(
-        aggregator: set[Transformation], s: Surface | Shape | Body
-    ) -> set[Transformation]:
-        if isinstance(s, Surface):
-            add_surface_transformation(aggregator, s)
-        elif isinstance(s, Shape):
-            aggregator.update(accept(s, visit_shape))
-        else:  # pragma: no cover - at_surface only receives items of a Shape, never a Body
-            assert isinstance(s, Body)
-            aggregator.update(accept(s, visit_body))
-        return aggregator
+    The transformations are collected from surfaces, cell ``TRCL`` attributes,
+    and cell ``FILL`` attributes. References to the same transformation object
+    are reported once, while distinct transformations with equal geometry but
+    different names are all returned: they must be written as separate ``TR``
+    cards.
 
-    @contextmanager
-    def visit_shape(
-        s: Surface | Body | Shape,
-    ) -> Generator[
-        tuple[Callable[[set[Transformation], Surface], set[Transformation]], set[Transformation]]
-    ]:
-        if isinstance(s, Surface | Body | Shape):
-            yield at_surface, set()
-        else:  # pragma: no cover - visit_shape is entered only with Surface or Shape wrappers
-            on_unknown_acceptor(s)  # type: ignore[unreachable]
+    Parameters
+    ----------
+    universe
+        The universe to scan.
+    recursive
+        Whether to descend into filled universes. Default: True.
 
-    def at_shape(aggregator: set[Transformation], s: Surface | Body | Shape) -> set[Transformation]:
-        if isinstance(s, Surface):
-            add_surface_transformation(aggregator, s)
-            return aggregator
-        aggregator.update(accept(s, visit_shape))
-        return aggregator
+    Returns
+    -------
+        The transformations in discovery order.
+    """
+    found: dict[int, Transformation] = {}
 
-    @contextmanager
-    def visit_body(b: Body):
-        if isinstance(b, Body):
-            yield at_shape, set()
-        else:  # pragma: no cover - visit_body is entered only with Body instances
-            on_unknown_acceptor(b)  # type: ignore[unreachable]
+    def add(transformation: Transformation | None) -> None:
+        if transformation is not None and transformation.name():
+            found.setdefault(id(transformation), transformation)
 
-    def at_body(aggregator: set[Transformation], b: Body) -> set[Transformation]:
-        body_transformation = b.transformation
-        if body_transformation and body_transformation.name():
-            aggregator.add(body_transformation)
-        if recursive:
-            fill = b.filling
+    def scan_universe(u: Universe) -> None:
+        for surface in u.scan_surfaces():
+            add(surface.transformation)
+        for body in u:
+            add(body.transformation)
+            fill = body.filling
             if fill is not None:
-                fill_universe = cast("Universe", fill.universe)
-                fill_transformation = fill.transformation
-                if fill_transformation and fill_transformation.name():
-                    aggregator.add(fill_transformation)
-                aggregator.update(collect_transformations(fill_universe))
-        aggregator.update(accept(b, visit_body))
-        return aggregator
+                add(fill.transformation)
+                fill_universe = fill.universe
+                if recursive and isinstance(fill_universe, Universe):
+                    scan_universe(fill_universe)
 
-    @contextmanager
-    def visit_universe(
-        u: Universe,
-    ) -> Generator[
-        tuple[Callable[[set[Transformation], Body], set[Transformation]], set[Transformation]]
-    ]:
-        if isinstance(u, Universe):
-            yield at_body, set()
-            # TODO dvp:  set() is not a valid choice as aggregator considering
-            #        cases when names differ but transformations are equal by values
-        else:  # pragma: no cover - visit_universe is entered only with a Universe
-            on_unknown_acceptor(u)  # type: ignore[unreachable]
-
-    return cast(set[Transformation], accept(universe, visit_universe))
+    scan_universe(universe)
+    return list(found.values())
 
 
 def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:

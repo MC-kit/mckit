@@ -1246,6 +1246,56 @@ def test_collect_transformations(case: str, expected: list[int]) -> None:
     assert actual == expected
 
 
+def test_collect_transformations_keeps_distinct_names_of_equal_geometry() -> None:
+    """Equal transformations with different names must produce separate TR cards."""
+    case = textwrap.dedent(
+        """\
+        duplicate transformations
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 10 0 0
+        """
+    )
+    u = from_text(case).universe
+
+    actual = collect_transformations(u)
+    assert sorted(map(Card.name, actual)) == [1, 2]
+
+
+def test_save_writes_all_distinct_transformations_with_equal_geometry(tmp_path) -> None:
+    """TR cards must not be collapsed when equal transformations have different names."""
+    case = textwrap.dedent(
+        """\
+        duplicate transformations
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 10 0 0
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "duplicate-transformations.i"
+
+    u.save(out)
+    text = out.read_text()
+    assert "*TR1 10 0 0" in text
+    assert "*TR2 10 0 0" in text
+
+    restored = from_file(out).universe
+    assert sorted(
+        int(c.transformation.name()) for c in restored if c.transformation is not None
+    ) == [1, 2]
+
+
 def test_trcl_round_trip(tmp_path) -> None:
     """Named and inline TRCL attributes survive a save/parse round trip."""
     case = textwrap.dedent(
