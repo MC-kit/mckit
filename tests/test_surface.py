@@ -3733,6 +3733,33 @@ def test_mcnp_repr_keeps_named_transformation():
     assert plane.mcnp_repr() == "1 3 PX 0"
 
 
+def test_mcnp_words_rejects_anonymous_transformation(transform):
+    surface = Sphere([0, 0, 0], 1.0, transform=transform, name=7)
+
+    assert transform.name() is None
+    with pytest.raises(ValueError, match="anonymous transformation"):
+        surface.mcnp_words()
+
+
+def test_macrobody_mcnp_words_rejects_anonymous_transformation():
+    rcc = RCC(
+        [0, 0, 0],
+        [2, 0, 0],
+        4.0,
+        transform=Transformation(translation=[10, 0, 0]),
+        name=1,
+    )
+
+    with pytest.raises(ValueError, match="anonymous transformation"):
+        rcc.mcnp_words()
+
+
+def test_mcnp_words_keeps_named_transformation():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0], name=3), name=1)
+
+    assert plane.mcnp_words()[:4] == ["1", " ", "3", " "]
+
+
 def test_macrobody_mcnp_repr_bakes_anonymous_transformation():
     rcc = RCC(
         [0, 0, 0],

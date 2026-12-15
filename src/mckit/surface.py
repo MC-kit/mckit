@@ -421,17 +421,20 @@ class Surface(Card, MaybeClose):
         tr = self.transformation
         if tr is not None:
             tr_name = tr.name()
-            if tr_name is not None:
-                words.append(str(tr_name))
-                words.append(" ")
+            if tr_name is None:
+                raise ValueError(
+                    f"Surface {self.name()} has an anonymous transformation. "
+                    "Name it or bake it with apply_transformation() before printing."
+                )
+            words.append(str(tr_name))
+            words.append(" ")
         return words
 
     def mcnp_repr(self, pretty: bool = False) -> str:
         """Get string representation of the surface.
 
         An anonymous transformation cannot be referenced by a surface card, so
-        it is silently lost unless it is either named beforehand or baked into
-        the surface parameters. :meth:`Universe.save` names such
+        :meth:`mcnp_words` rejects it. :meth:`Universe.save` names such
         transformations, but a surface may also be printed directly. In that
         case bake the transformation to preserve the geometry.
         """
