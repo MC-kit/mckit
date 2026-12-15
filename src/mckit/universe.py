@@ -648,8 +648,29 @@ class Universe:
         universe_stat = Universe._produce_stat(universe_to_name_dummy)
         if universe_stat:
             stat["universe"] = universe_stat
-        # TODO @dvp: handle transformations here
+        transformations_stat = Universe._transformation_clashes(universes)
+        if transformations_stat:
+            stat["transformation"] = transformations_stat
         return stat
+
+    @staticmethod
+    def _transformation_clashes(
+        universes: Iterable[Universe],
+    ) -> dict[Name, set[Universe]]:
+        """Finds transformation names that denote different geometries."""
+        by_name: dict[Name, list[tuple[Transformation, Universe]]] = defaultdict(list)
+        for u in universes:
+            for tr in _scan_transformations(u, recursive=False):
+                name = tr.name()
+                if name is not None:
+                    by_name[cast(Name, name)].append((tr, u))
+
+        clashes: dict[Name, set[Universe]] = {}
+        for name, items in by_name.items():
+            first = items[0][0]
+            if any(tr != first for tr, _ in items[1:]):
+                clashes[name] = {u for _, u in items}
+        return clashes
 
     @staticmethod
     def _produce_stat(names: dict[Universe, list[Name]]) -> dict[Name, set[Universe]]:
@@ -685,8 +706,6 @@ class Universe:
         name
             ... for the universe. Default: None.
         """
-        # TODO dvp: implement transformations renaming
-        assert start_tr is None, "Transformation renaming is not implemented yet"
         if name is not None:  # name may be 0 to convert this to root universe
             if name < 0:
                 msg = f"Universe name {name} < 0"
@@ -716,6 +735,12 @@ class Universe:
                 if m not in self._common_materials:
                     m.rename(cast(Name, start_mat))
                     start_mat += 1
+        if start_tr is not None:
+            # Anonymous transformations are renamed too: the caller asked for
+            # sequential transformation names, so they should be materialized.
+            for tr in sorted(_scan_transformations(self, recursive=False), key=_transformation_key):
+                tr.rename(cast(Name, start_tr))
+                start_tr += 1
 
     def check_clashes(self) -> None:
         result = self.name_clashes()
@@ -730,8 +755,9 @@ class Universe:
     ):
         """Saves the universe into file."""
         # NOTE dvp: Don't try to resolve names here, the object shouldn't change on save() function.
-        # The only exception is anonymous surface transformations: a surface card references
-        # a transformation by number only, so the names are assigned right before output.
+        # The only exception is anonymous transformations: surface cards and cell options
+        # reference transformations by number only, so the names are assigned right before
+        # output.
         # self.check_clashes()
 
         if check_clashes:
@@ -964,6 +990,35 @@ def produce_universes(cells: Iterable[Body]) -> Universe:
     return top_universe
 
 
+def _scan_transformations(universe: Universe, recursive: bool = True) -> list[Transformation]:
+    """Returns all transformations referenced by the universe.
+
+    References to the same transformation object are reported once. Distinct
+    transformations with equal geometry are kept: they can have different names
+    and must be written as separate ``TR`` cards.
+    """
+    found: dict[int, Transformation] = {}
+
+    def add(transformation: Transformation | None) -> None:
+        if transformation is not None:
+            found.setdefault(id(transformation), transformation)
+
+    def scan_universe(u: Universe) -> None:
+        for surface in u.scan_surfaces():
+            add(surface.transformation)
+        for body in u:
+            add(body.transformation)
+            fill = body.filling
+            if fill is not None:
+                add(fill.transformation)
+                fill_universe = fill.universe
+                if recursive and isinstance(fill_universe, Universe):
+                    scan_universe(fill_universe)
+
+    scan_universe(universe)
+    return list(found.values())
+
+
 def collect_transformations(universe: Universe, recursive: bool = True) -> list[Transformation]:
     """Collects named transformations referenced by the model.
 
@@ -984,34 +1039,15 @@ def collect_transformations(universe: Universe, recursive: bool = True) -> list[
     -------
         The transformations in discovery order.
     """
-    found: dict[int, Transformation] = {}
-
-    def add(transformation: Transformation | None) -> None:
-        if transformation is not None and transformation.name():
-            found.setdefault(id(transformation), transformation)
-
-    def scan_universe(u: Universe) -> None:
-        for surface in u.scan_surfaces():
-            add(surface.transformation)
-        for body in u:
-            add(body.transformation)
-            fill = body.filling
-            if fill is not None:
-                add(fill.transformation)
-                fill_universe = fill.universe
-                if recursive and isinstance(fill_universe, Universe):
-                    scan_universe(fill_universe)
-
-    scan_universe(universe)
-    return list(found.values())
+    return [tr for tr in _scan_transformations(universe, recursive) if tr.name()]
 
 
 def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:
-    """Gives unused names to anonymous transformations used by surfaces.
+    """Gives unused names to anonymous transformations used by the model.
 
-    Transformations retained as surface local coordinate systems are written to
-    MCNP as named `TR` cards, because a surface card references a transformation
-    by number only. This function assigns such names before output.
+    Transformations attached to surfaces, cell ``TRCL`` attributes, and cell
+    ``FILL`` attributes are written to MCNP as ``TR`` cards. This function
+    assigns such names before output.
 
     An anonymous transformation reuses the name of an already named
     transformation with the same geometry, so equal transformations do not
@@ -1033,17 +1069,26 @@ def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:
     }
     next_name = max((int(n) for n in name_by_value.values()), default=0) + 1
 
-    anonymous: dict[int, tuple[Transformation, list[Name]]] = {}
+    anonymous: dict[int, tuple[Transformation, list[str]]] = {}
+
+    def remember(tr: Transformation | None, usage: str) -> None:
+        if tr is None or tr.name() is not None:
+            return
+        _, usages = anonymous.setdefault(id(tr), (tr, []))
+        usages.append(usage)
+
     for u in sorted(universe.get_universes(), key=_key):
         for s in sorted(u.get_surfaces(), key=_key):
-            tr = s.transformation
-            if tr is None or tr.name() is not None:
-                continue
-            _, surfaces = anonymous.setdefault(id(tr), (tr, []))
-            surfaces.append(cast(Name, s.name()))
+            remember(s.transformation, f"surface(s) {s.name()}")
+        for c in sorted(u, key=_key):
+            body = cast("Body", c)
+            remember(body.transformation, f"cell(s) {body.name()} TRCL")
+            fill = body.filling
+            if fill is not None:
+                remember(fill.transformation, f"cell(s) {body.name()} FILL")
 
     assigned: dict[int, Name] = {}
-    for obj_id, (tr, surfaces) in anonymous.items():
+    for obj_id, (tr, usages) in anonymous.items():
         name = name_by_value.get(tr)
         if name is None:
             name = cast(Name, next_name)
@@ -1052,9 +1097,9 @@ def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:
         tr.rename(name)
         assigned[obj_id] = name
         _LOG.info(
-            "Assigned name TR%s to an anonymous transformation used by surface(s) %s.",
+            "Assigned name TR%s to an anonymous transformation used by %s.",
             name,
-            ", ".join(str(s) for s in surfaces),
+            ", ".join(usages),
         )
 
     return assigned
@@ -1227,3 +1272,9 @@ class UniverseAnalyser:
 
 def _key(c: Body | Surface | Composition | Universe | Transformation) -> Name:
     return cast(Name, c.name())
+
+
+def _transformation_key(tr: Transformation) -> tuple[bool, int]:
+    """Sorts named transformations first, then anonymous ones in discovery order."""
+    name = tr.name()
+    return (name is None, 0 if name is None else int(name))

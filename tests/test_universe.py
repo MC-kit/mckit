@@ -1296,6 +1296,85 @@ def test_save_writes_all_distinct_transformations_with_equal_geometry(tmp_path) 
     ) == [1, 2]
 
 
+def test_save_names_anonymous_fill_transformation(tmp_path, caplog):
+    """Anonymous FILL transformations are named before output too."""
+    case = textwrap.dedent(
+        """\
+        fill transformation
+        1 0 -1 FILL=1 (2 0 0)
+        2 0 -2 U=1
+
+        1 so 1
+        2 so 2
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "fill-transformation.i"
+
+    with caplog.at_level(logging.INFO, logger="mckit.universe"):
+        u.save(out)
+
+    text = out.read_text()
+    assert "FILL=1(1)" in text
+    assert "*TR1 2 0 0" in text
+    assert "cell(s) 1 FILL" in caplog.text
+
+
+def test_rename_transformations() -> None:
+    """Named and anonymous transformations are renamed as one entity."""
+    tr = Transformation(translation=[1, 0, 0])
+    surface = create_surface("PX", 0, name=1, transform=tr)
+    u = Universe([Body(Shape("S", surface), name=1, TRCL=tr)])
+
+    u.rename(start_tr=7)
+
+    assert tr.name() == 7
+
+
+def test_name_clashes_transformations() -> None:
+    """Different transformations sharing a name are reported as a clash."""
+    case = textwrap.dedent(
+        """\
+        transformation clash
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 20 0 0
+        """
+    )
+    u = from_text(case).universe
+    transformations = {int(t.name()): t for t in collect_transformations(u)}
+    transformations[2].rename(1)
+
+    assert u.name_clashes()["transformation"] == {1: {u}}
+
+
+def test_name_clashes_transformations_allow_equal_geometry() -> None:
+    """Equal transformations may share a name without being a clash."""
+    case = textwrap.dedent(
+        """\
+        equal transformations
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 10 0 0
+        """
+    )
+    u = from_text(case).universe
+    transformations = {int(t.name()): t for t in collect_transformations(u)}
+    transformations[2].rename(1)
+
+    assert "transformation" not in u.name_clashes()
+
+
 def test_trcl_round_trip(tmp_path) -> None:
     """Named and inline TRCL attributes survive a save/parse round trip."""
     case = textwrap.dedent(
@@ -1317,9 +1396,14 @@ def test_trcl_round_trip(tmp_path) -> None:
     u.save(out)
     text = out.read_text()
 
+    # Anonymous TRCL transformations are named before output, just like
+    # surface transformations.
     assert "TRCL=1" in text
-    assert "*TRCL=( 1 2 3)" in text
-    assert "*TRCL=( 4 5 6 " in text
+    assert "TRCL=2" in text
+    assert "TRCL=3" in text
+    assert "*TR1 10 0 0" in text
+    assert "*TR2 1 2 3" in text
+    assert "*TR3 4 5 6 " in text
 
     restored = from_file(out).universe
     assert [c.name() for c in restored] == [c.name() for c in u]
