@@ -7,7 +7,7 @@ import pytest
 
 from mckit.box import Box
 from mckit.surface import BOX, RCC, Cone, Cylinder, GQuadratic, Plane, Sphere, Torus, create_surface
-from mckit.transformation import Transformation
+from mckit.transformation import Transformation, calc_z_rotation
 
 from tests import pass_through_pickle
 
@@ -44,6 +44,36 @@ def assert_same_state(left, right):
     assert left.transformation == right.transformation
     assert left.modifier == right.modifier
     assert left._extra == right._extra
+
+
+def _numeric_gradient(surf, point, eps: float = 1e-6):
+    """Returns the central-difference gradient of the surface function."""
+    x = np.asarray(point, dtype=float)
+    return np.array(
+        [
+            (surf._func(x + eps * step)[0] - surf._func(x - eps * step)[0]) / (2 * eps)
+            for step in np.eye(3)
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "surf, point",
+    [
+        (Plane([1, 2, 3], -1.5), [0.5, -0.25, 0.75]),
+        (Sphere([1, 2, 3], 5), [2.0, 3.0, 4.0]),
+        (Cylinder([1, 0, 0], [0, 0, 1], 2), [3.0, 1.0, -2.0]),
+        (Cone([0, 0, 0], [0, 0, 1], 0.5, 1), [1.0, 2.0, 3.0]),
+        (Torus([0, 0, 0], [0, 0, 1], 4, 1, 2), [5.0, 1.0, 0.5]),
+        (GQuadratic(np.eye(3), [1, 2, 3], -4), [0.3, -0.2, 0.5]),
+        # The top plane is the active term here, so the gradient must be +x (#549).
+        (RCC([-0.75, 0, 0], [1.5, 0, 0], 0.75), [1.0, 0.0, 0.0]),
+    ],
+)
+def test_func_gradient_matches_finite_difference(surf, point):
+    """Analytic gradient of the surface function must match the numerical one."""
+    _, grad = surf._func(point)
+    np.testing.assert_allclose(grad, _numeric_gradient(surf, point), rtol=1e-4, atol=1e-4)
 
 
 @pytest.mark.parametrize(
@@ -2989,15 +3019,24 @@ class TestBOX:
     )
     def test_init(self, transform, center, dirx, diry, dirz):
         surf = BOX(center, dirx, diry, dirz, transform=transform)
+        ac, adx, ady, adz = surf.get_params()
+        np.testing.assert_array_almost_equal(center, ac)
+        np.testing.assert_array_almost_equal(dirx, adx)
+        np.testing.assert_array_almost_equal(diry, ady)
+        np.testing.assert_array_almost_equal(dirz, adz)
+        assert surf.transformation == transform
+
+        baked = surf.apply_transformation()
+        assert baked.transformation is None
         c = transform.apply2point(center)
         dx = transform.apply2vector(dirx)
         dy = transform.apply2vector(diry)
         dz = transform.apply2vector(dirz)
-        ac, adx, ady, adz = surf.get_params()
-        np.testing.assert_array_almost_equal(c, ac)
-        np.testing.assert_array_almost_equal(dx, adx)
-        np.testing.assert_array_almost_equal(dy, ady)
-        np.testing.assert_array_almost_equal(dz, adz)
+        bc, bdx, bdy, bdz = baked.get_params()
+        np.testing.assert_array_almost_equal(c, bc)
+        np.testing.assert_array_almost_equal(dx, bdx)
+        np.testing.assert_array_almost_equal(dy, bdy)
+        np.testing.assert_array_almost_equal(dz, bdz)
 
     @pytest.mark.parametrize(
         "point, expected",
@@ -3050,7 +3089,8 @@ class TestBOX:
         dz = transform.apply2vector(dirz)
 
         surf_tr = surf.transform(transform)
-        ac, adx, ady, adz = surf_tr.get_params()
+        assert surf_tr.transformation == transform
+        ac, adx, ady, adz = surf_tr.apply_transformation().get_params()
         np.testing.assert_array_almost_equal(c, ac)
         np.testing.assert_array_almost_equal(dx, adx)
         np.testing.assert_array_almost_equal(dy, ady)
@@ -3159,12 +3199,20 @@ class TestRCC:
     )
     def test_init(self, transform, center, axis, radius):
         surf = RCC(center, axis, radius, transform=transform)
+        ac, axc, rc = surf.get_params()
+        np.testing.assert_array_almost_equal(center, ac)
+        np.testing.assert_array_almost_equal(axis, axc)
+        np.testing.assert_almost_equal(radius, rc)
+        assert surf.transformation == transform
+
+        baked = surf.apply_transformation()
+        assert baked.transformation is None
         c = transform.apply2point(center)
         a = transform.apply2vector(axis)
-        ac, axc, rc = surf.get_params()
-        np.testing.assert_array_almost_equal(c, ac)
-        np.testing.assert_array_almost_equal(a, axc)
-        np.testing.assert_almost_equal(radius, rc)
+        bc, bax, br = baked.get_params()
+        np.testing.assert_array_almost_equal(c, bc)
+        np.testing.assert_array_almost_equal(a, bax)
+        np.testing.assert_almost_equal(radius, br)
 
     @pytest.mark.parametrize(
         "point, expected",
@@ -3199,13 +3247,23 @@ class TestRCC:
         [
             ([-2, 0, 0], [4, 0, 0], 0.5, 0),
             ([-2, 0, 0], [4, 0, 0], 3, -1),
-            ([-0.75, 0, 0], [1.5, 0, 0], 0.75, 0),  # TODO @dvp: known flaky test, make it strict
+            ([-0.75, 0, 0], [1.5, 0, 0], 0.75, 0),
             ([-2, 6, 0], [4, 0, 0], 3, +1),
         ],
     )
     def test_box_test(self, box, center, axis, rad, ans):
         surf = RCC(center, axis, rad)
         assert surf.test_box(box) == ans
+
+    def test_box_test_stable(self, box):
+        """Box test must not depend on the optimizer's uninitialized workspace.
+
+        The wrong RCC gradient made SLSQP stall for the ``center2`` case and
+        report the box as outside; whether it stalled depended on leftover heap
+        contents, so the test failed only intermittently (issue #549).
+        """
+        surf = RCC([-0.75, 0, 0], [1.5, 0, 0], 0.75)
+        assert {surf.test_box(box) for _ in range(10000)} == {0}
 
     @pytest.mark.parametrize(
         "center, axis, radius",
@@ -3221,7 +3279,8 @@ class TestRCC:
         a = transform.apply2vector(axis)
 
         surf_tr = surf.transform(transform)
-        ac, ax, r = surf_tr.get_params()
+        assert surf_tr.transformation == transform
+        ac, ax, r = surf_tr.apply_transformation().get_params()
         np.testing.assert_array_almost_equal(c, ac)
         np.testing.assert_array_almost_equal(a, ax)
         np.testing.assert_almost_equal(radius, r)
@@ -3440,15 +3499,17 @@ def test_surfaces_is_close(a, b, expected):
         lambda **options: Cone([0, 0, 0], [0, 0, 1], 0.25, **options),
         lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
         lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
+        lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+        lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
     ],
-    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus"],
+    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus", "rcc", "box"],
 )
 def test_apply_transformation_of_delayed_transform(factory):
     tr = Transformation(translation=[0, 1, 0])
     surface = factory()
     surface.transformation = tr
     transformed = surface.apply_transformation()
-    expected = factory(transform=tr)
+    expected = factory(transform=tr).apply_transformation()
     assert transformed == expected
     assert transformed.transformation is None
 
@@ -3462,8 +3523,10 @@ def test_apply_transformation_of_delayed_transform(factory):
         lambda **options: Cone([0, 0, 0], [0, 0, 1], 0.25, **options),
         lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
         lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
+        lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+        lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
     ],
-    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus"],
+    ids=["plane", "sphere", "cylinder", "cone", "gq", "torus", "rcc", "box"],
 )
 def test_apply_transformation_by_default(factory):
     #  Transformation is implemented already at __init__, and no transformation is left in options
@@ -3474,8 +3537,39 @@ def test_apply_transformation_by_default(factory):
 def test_rcc_apply_transformation():
     rcc = RCC([-1, 1, -2], [2, 0, 0], 4.0)
     rcc.transformation = _tr_1
-    assert rcc.apply_transformation() is rcc
+    baked = rcc.apply_transformation()
+    assert baked is not rcc
+    assert baked.transformation is None
     assert rcc.transformation is _tr_1
+    _assert_same_geometry(rcc, baked)
+
+
+def test_box_apply_transformation():
+    box = BOX([-1, -2, -3], [2, 0, 0], [0, 4, 0], [0, 0, 6])
+    box.transformation = _tr_1
+    baked = box.apply_transformation()
+    assert baked is not box
+    assert baked.transformation is None
+    assert box.transformation is _tr_1
+    _assert_same_geometry(box, baked)
+
+
+def test_macrobody_equality_includes_transformation():
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0)
+    same = RCC([0, 0, 0], [2, 0, 0], 1.0)
+    assert rcc == same
+
+    rcc.transformation = _tr_1
+    assert rcc != same
+
+
+def test_macrobody_transform_combines_transformations():
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0, transform=_tr_1)
+    box = BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], transform=_tr_1)
+    expected = _tr_2.apply2transform(_tr_1)
+
+    assert rcc.transform(_tr_2).transformation == expected
+    assert box.transform(_tr_2).transformation == expected
 
 
 @pytest.mark.parametrize(
@@ -3505,6 +3599,218 @@ def test_combine_transformations():
     assert combined.mcnp_repr() == _tr_2.apply2transform(_tr_1).mcnp_repr()
 
 
+_LCS_POINTS = np.array(
+    [
+        [0.0, 0.0, 0.0],
+        [0.5, -0.25, 0.75],
+        [1.0, 2.0, 3.0],
+        [-1.5, 0.5, 2.5],
+    ]
+)
+
+
+def _lcs_boxes():
+    return [
+        Box([0.25, 0.4, 0.1], 3.0, 2.0, 4.0),
+        Box(
+            [0.5, 0.5, 0.5],
+            3.0,
+            2.0,
+            4.0,
+            ex=[0.0, -1.0, 0.0],
+            ey=[1.0, 0.0, 0.0],
+            ez=[0.0, 0.0, 1.0],
+        ),
+    ]
+
+
+def _assert_same_geometry(left, right):
+    assert np.array_equal(left.test_points(_LCS_POINTS), right.test_points(_LCS_POINTS))
+    for point in _LCS_POINTS:
+        left_value, left_grad = left._func(point)
+        right_value, right_grad = right._func(point)
+        assert left_value == pytest.approx(right_value, abs=1.0e-10)
+        np.testing.assert_allclose(left_grad, right_grad, atol=1.0e-10)
+    for box in _lcs_boxes():
+        assert left.test_box(box) == right.test_box(box)
+
+
+_LCS_FACTORIES = [
+    lambda **options: Plane([1, 0, 0], 0.5, **options),
+    lambda **options: Sphere([0, 0, 0], 1.0, **options),
+    lambda **options: Cylinder([0, 0, 0], [0, 0, 1], 2.0, **options),
+    lambda **options: Cone([0, 0, 0], [0, 0, 1], 0.25, **options),
+    lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
+    lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
+    lambda **options: Torus([0, 0, 0], [0, 0, 1], 1.0, 1.0, 1.5, **options),
+    lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+    lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
+]
+_LCS_FACTORY_IDS = [
+    "plane",
+    "sphere",
+    "cylinder",
+    "cone",
+    "gq",
+    "torus",
+    "degenerate-torus",
+    "rcc",
+    "box",
+]
+
+
+@pytest.mark.parametrize("factory", _LCS_FACTORIES, ids=_LCS_FACTORY_IDS)
+def test_lcs_matches_baked(factory, transform):
+    surface = factory(transform=transform)
+    baked = surface.apply_transformation()
+
+    assert surface.transformation == transform
+    assert baked.transformation is None
+    _assert_same_geometry(surface, baked)
+
+
+@pytest.mark.parametrize("factory", _LCS_FACTORIES, ids=_LCS_FACTORY_IDS)
+def test_delayed_lcs_matches_baked(factory, transform):
+    surface = factory()
+    surface.transformation = transform
+    baked = factory(transform=transform).apply_transformation()
+
+    _assert_same_geometry(surface, baked)
+
+
+@pytest.mark.parametrize("factory", _LCS_FACTORIES, ids=_LCS_FACTORY_IDS)
+def test_lcs_survives_pickle(factory, transform):
+    surface = factory(transform=transform)
+    restored = pass_through_pickle(surface)
+
+    assert restored.transformation == surface.transformation
+    _assert_same_geometry(surface, restored)
+
+
+def test_lcs_translates_geometry():
+    sphere = Sphere([0, 0, 0], 1.0, transform=Transformation(translation=[10, 0, 0]))
+
+    assert sphere._func([10, 0, 0])[0] == pytest.approx(-1.0)
+    assert sphere._func([0, 0, 0])[0] == pytest.approx(99.0)
+
+
+def test_lcs_rotates_geometry():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(rotation=calc_z_rotation(np.pi / 2)))
+
+    # The local normal ex becomes the global normal ey.
+    assert plane._func([0, 5, 0])[0] == pytest.approx(5.0)
+    assert plane._func([5, 0, 0])[0] == pytest.approx(0.0)
+
+
+def test_plane_reverse_preserves_lcs(transform):
+    plane = Plane([1, 0, 0], 0.5, transform=transform)
+    reversed_plane = plane.reverse()
+
+    assert reversed_plane.transformation == transform
+    for point in _LCS_POINTS:
+        value, grad = plane._func(point)
+        reversed_value, reversed_grad = reversed_plane._func(point)
+        assert reversed_value == pytest.approx(-value)
+        np.testing.assert_allclose(reversed_grad, -grad)
+
+
+def test_mcnp_repr_bakes_anonymous_transformation(transform):
+    surface = Sphere([0, 0, 0], 1.0, transform=transform, name=7)
+
+    assert transform.name() is None
+    assert surface.mcnp_repr() == surface.apply_transformation().mcnp_repr()
+
+
+def test_mcnp_repr_keeps_anonymous_transformation_geometry():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0]), name=1)
+
+    assert plane.mcnp_repr() == "1 PX 1"
+
+
+def test_mcnp_repr_keeps_named_transformation():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0], name=3), name=1)
+
+    assert plane.mcnp_repr() == "1 3 PX 0"
+
+
+def test_mcnp_words_rejects_anonymous_transformation(transform):
+    surface = Sphere([0, 0, 0], 1.0, transform=transform, name=7)
+
+    assert transform.name() is None
+    with pytest.raises(ValueError, match="anonymous transformation"):
+        surface.mcnp_words()
+
+
+def test_macrobody_mcnp_words_rejects_anonymous_transformation():
+    rcc = RCC(
+        [0, 0, 0],
+        [2, 0, 0],
+        4.0,
+        transform=Transformation(translation=[10, 0, 0]),
+        name=1,
+    )
+
+    with pytest.raises(ValueError, match="anonymous transformation"):
+        rcc.mcnp_words()
+
+
+def test_mcnp_words_keeps_named_transformation():
+    plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0], name=3), name=1)
+
+    assert plane.mcnp_words()[:4] == ["1", " ", "3", " "]
+
+
+def test_macrobody_mcnp_repr_bakes_anonymous_transformation():
+    rcc = RCC(
+        [0, 0, 0],
+        [2, 0, 0],
+        4.0,
+        transform=Transformation(translation=[10, 0, 0]),
+        name=1,
+    )
+    box = BOX(
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+        transform=Transformation(translation=[10, 0, 0]),
+        name=2,
+    )
+
+    assert rcc.mcnp_repr() == rcc.apply_transformation().mcnp_repr()
+    assert rcc.mcnp_repr() == "1 RCC 10 0 0 2 0 0 4 "
+    assert box.mcnp_repr() == box.apply_transformation().mcnp_repr()
+    assert box.mcnp_repr() == "2 BOX 10 0 0 1 0 0 0 1 0 0 0 1 "
+
+
+def test_macrobody_mcnp_repr_keeps_named_transformation():
+    rcc = RCC(
+        [0, 0, 0],
+        [2, 0, 0],
+        4.0,
+        transform=Transformation(translation=[10, 0, 0], name=5),
+        name=1,
+    )
+
+    assert rcc.mcnp_repr() == "1 5 RCC 0 0 0 2 0 0 4 "
+
+
+def test_macrobody_children_use_local_coordinates():
+    tr = Transformation(translation=[10, 0, 0])
+
+    rcc = RCC([0, 0, 0], [2, 0, 0], 4.0, transform=tr)
+    assert rcc.transformation == tr
+    assert all(child.transformation is None for child in rcc.surfaces)
+    assert rcc._func([11, 0, 0])[0] == pytest.approx(-1.0)
+    assert rcc.get_params()[0] == pytest.approx([0, 0, 0])
+
+    box = BOX([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], transform=tr)
+    assert box.transformation == tr
+    assert all(child.transformation is None for child in box.surfaces)
+    assert box._func([10.5, 0.5, 0.5])[0] < 0.0
+    assert box.get_params()[0] == pytest.approx([0, 0, 0])
+
+
 def test_surface_modifier_accessor():
     surface = create_surface("PX", 5.0)
     assert surface.modifier is None
@@ -3519,7 +3825,11 @@ def test_surface_state_propagation():
     surface = create_surface("PX", 5.0, modifier="*", comments=["abc"])
     assert_same_state(surface, surface.copy())
     assert_same_state(surface, surface.round())
-    assert_same_state(surface, surface.transform(_tr_1))
+
+    transformed = surface.transform(_tr_1)
+    assert transformed.transformation == _tr_1
+    assert transformed.modifier == surface.modifier
+    assert transformed._extra == surface._extra
 
 
 def test_macrobody_surface_index_error():

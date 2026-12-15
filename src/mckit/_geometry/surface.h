@@ -3,7 +3,10 @@
 
 #include "box.h"
 #include "common.h"
+#include "transformation.h"
+#include "vecops.h"
 #include <array>
+#include <mutex>
 #include <span>
 #include <stddef.h>
 #include <stdint.h>
@@ -20,114 +23,218 @@ typedef struct GQuadratic GQuadratic;
 typedef struct RCC RCC;
 typedef struct BOX BOX;
 
-enum SurfType
-{
-    PLANE = 1,
-    SPHERE,
-    CYLINDER,
-    CONE,
-    TORUS,
-    GQUADRATIC,
-    MRCC,
-    MBOX
-};
-
 /// Base class of all surfaces.
 ///
-/// The concrete surface type is still available as `type`, because some
-/// algorithms (box tests, caching) need cheap type checks. The geometry
-/// function itself is virtual, so algorithms do not need a type switch.
+/// Behaviour that differs between surface kinds (the geometry function, the
+/// box-test shortcut, ...) is expressed with virtual methods, so algorithms do
+/// not need to switch on the concrete surface type.
 struct Surface
 {
-    explicit Surface(SurfType type) : type(type)
-    {
-    }
+    Surface() = default;
 
     Surface(const Surface &) = delete;
     Surface &operator=(const Surface &) = delete;
 
     virtual ~Surface() = default;
 
-    /// Deviation of the point x from the surface.
+    /// Sets the local coordinate system in which this surface is specified.
+    ///
+    /// An identity transformation means that the surface is given directly in
+    /// the global coordinate system. The cached box test result is dropped,
+    /// because the same box now corresponds to different local coordinates.
+    void set_lcs(const Transformation &tr)
+    {
+        lcs_ = tr;
+        reset_cache();
+    }
+
+    /// The local coordinate system in which this surface is specified.
+    const Transformation &lcs() const
+    {
+        return lcs_;
+    }
+
+    /// Deviation of the point x (global coordinates) from the surface.
     ///
     /// @param n Space dimension (must be NDIM).
-    /// @param x Point to be checked.
-    /// @param grad Gradient - calculated if not nullptr.
-    virtual double func(unsigned int n, const double *x, double *grad) const = 0;
+    /// @param x Point to be checked, in the global coordinate system.
+    /// @param grad Gradient in the global coordinate system, calculated if not
+    ///        nullptr.
+    ///
+    /// The point is mapped into the surface local coordinate system, the
+    /// concrete geometry evaluates `func_local` there, and the gradient is
+    /// rotated back into the global frame.
+    double func(unsigned int n, const double *x, double *grad) const
+    {
+        if (lcs_.is_identity())
+            return func_local(n, x, grad);
 
-    SurfType type;       ///< surface type
-    uint64_t last_box;   ///< subdivision code of last tested box
-    int last_box_result; ///< last test_box result
+        const coords local = lcs_.inverse_apply2point(std::span<const double, NDIM>(x, NDIM));
+        coords local_grad{};
+        const double value = func_local(n, local.data(), grad == nullptr ? nullptr : local_grad.data());
+        if (grad != nullptr)
+            vec_copy(lcs_.apply2vector(local_grad), std::span<double, NDIM>(grad, NDIM));
+        return value;
+    }
+
+    /// Tests the box against this surface.
+    ///
+    /// @param box Box to test.
+    /// @param already_tested If not nullptr, receives true when @p box was the
+    ///        last box tested by this surface (before this call).
+    ///
+    /// @return
+    ///     0 - surface intersects the box;
+    ///    +1 - box lies on the positive side of surface;
+    ///    -1 - box lies on the negative side of surface.
+    virtual int test_box(const Box &box, bool *already_tested = nullptr);
+
+    /// Drops the cached box test result.
+    void reset_cache()
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        reset_cache_unlocked();
+    }
+
+    /// Drops the cached box test result. The caller must hold cache_mutex.
+    void reset_cache_unlocked()
+    {
+        last_box = 0;
+        last_box_result = 0;
+    }
+
+    /// Checks whether the last tested box was @p subdiv and it intersected.
+    bool has_zero_result(uint64_t subdiv) const
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        return last_box == subdiv && last_box_result == 0;
+    }
+
+    /// Overrides the cached result for @p subdiv (statistics collection).
+    void override_result(uint64_t subdiv, int result)
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        last_box = subdiv;
+        last_box_result = result;
+    }
+
+    uint64_t last_box = 0;   ///< subdivision code of last tested box
+    int last_box_result = 0; ///< last test_box result
+    /// Guards last_box and last_box_result: box tests may run without the GIL.
+    mutable std::mutex cache_mutex;
+
+  protected:
+    /// Deviation of the point x (local coordinates) from the surface.
+    ///
+    /// @param n Space dimension (must be NDIM).
+    /// @param x Point to be checked, in the surface local coordinate system.
+    /// @param grad Gradient in the local coordinate system, calculated if not
+    ///        nullptr.
+    virtual double func_local(unsigned int n, const double *x, double *grad) const = 0;
+
+    /// Local coordinate system; identity when the surface is global.
+    Transformation lcs_ = Transformation::identity();
+
+    /// Tests the senses of the box corners.
+    ///
+    /// @return +1/-1 when all corners share the same sense, 0 when they differ.
+    int test_box_corners(const Box &box) const;
+
+    /// Refines an inconclusive corner test with a numerical optimization.
+    int test_box_inconclusive(const Box &box, int sign) const;
+
+    /// Tells whether the corner test result @p sign already determines the box
+    /// location, so the numerical optimization can be skipped.
+    ///
+    /// Derived classes override this with their geometric knowledge (convexity,
+    /// degenerate cases, ...). An override may refine @p sign - for example a
+    /// degenerate torus reports a definite intersection by setting it to 0.
+    ///
+    /// @param sign [in,out] non-zero corner test result.
+    /// @param box Box being tested.
+    /// @return true when @p sign is already the final result.
+    virtual bool is_box_test_conclusive(int &sign, const Box &box) const;
 };
 
 struct Plane : Surface
 {
     Plane(std::span<const double, NDIM> norm, double offset);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const coords norm;
+    const double offset;
 
-    std::array<double, NDIM> norm;
-    double offset;
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Sphere : Surface
 {
     Sphere(std::span<const double, NDIM> center, double radius);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const coords center;
+    const double radius;
 
-    std::array<double, NDIM> center;
-    double radius;
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Cylinder : Surface
 {
     Cylinder(std::span<const double, NDIM> point, std::span<const double, NDIM> axis, double radius);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const coords point;
+    const coords axis;
+    const double radius;
 
-    std::array<double, NDIM> point;
-    std::array<double, NDIM> axis;
-    double radius;
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Cone : Surface
 {
     Cone(std::span<const double, NDIM> apex, std::span<const double, NDIM> axis, double ta, int sheet);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const coords apex;
+    const coords axis;
+    const double ta;
+    const int sheet;
 
-    std::array<double, NDIM> apex;
-    std::array<double, NDIM> axis;
-    double ta;
-    int sheet;
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct Torus : Surface
 {
     Torus(std::span<const double, NDIM> center, std::span<const double, NDIM> axis, double radius, double a, double b);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const coords center;
+    const coords axis;
+    const double radius;
+    const double a;
+    const double b;
+    const char degenerate;
+    const std::array<coords, 2> specpts; ///< Special points, if present.
 
-    std::array<double, NDIM> center;
-    std::array<double, NDIM> axis;
-    double radius;
-    double a;
-    double b;
-    char degenerate;
-    std::array<std::array<double, NDIM>, 2> specpts; ///< Special points, if present.
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 struct GQuadratic : Surface
 {
     GQuadratic(std::span<const double, NDIM * NDIM> m, std::span<const double, NDIM> v, double k, double factor);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const std::array<double, NDIM * NDIM> m;
+    const coords v;
+    const double k;
+    const double factor;
 
-    std::array<double, NDIM * NDIM> m;
-    std::array<double, NDIM> v;
-    double k;
-    double factor;
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
 };
 
 /// Right circular cylinder macrobody: a cylinder clipped by two planes.
@@ -135,11 +242,13 @@ struct RCC : Surface
 {
     RCC(Cylinder *cyl, Plane *top, Plane *bot);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    Cylinder *const cyl;
+    Plane *const top;
+    Plane *const bot;
 
-    Cylinder *cyl;
-    Plane *top;
-    Plane *bot;
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 /// Box macrobody: an intersection of six planes.
@@ -147,9 +256,11 @@ struct BOX : Surface
 {
     explicit BOX(std::span<Plane *, BOX_PLANE_NUM> planes);
 
-    double func(unsigned int n, const double *x, double *grad) const override;
+    const std::array<Plane *, BOX_PLANE_NUM> planes;
 
-    Plane *planes[BOX_PLANE_NUM];
+  protected:
+    double func_local(unsigned int n, const double *x, double *grad) const override;
+    bool is_box_test_conclusive(int &sign, const Box &box) const override;
 };
 
 // Methods //
@@ -177,13 +288,19 @@ void surface_test_points(const Surface *surf,  ///< Surface
 /**
  * Tests if the surface intersects the box.
  *
+ * @param surf Surface to test.
+ * @param box Box to test.
+ * @param already_tested If not nullptr, receives true when @p box was the last
+ *        box tested by this surface (before this call).
+ *
  * @return
  *     0 - surface intersects the box;
  *    +1 - box lies on the positive side of surface;
  *    -1 - box lies on the negative side of surface.
  */
-int surface_test_box(Surface *surf, ///< surface to test
-                     const Box *box ///< box to test
+int surface_test_box(Surface *surf,                 ///< surface to test
+                     const Box *box,                ///< box to test
+                     bool *already_tested = nullptr ///< whether box was tested before
 );
 
 #endif

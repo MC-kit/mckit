@@ -175,7 +175,7 @@ class TestShape:
     )
     def test_create(self, surfaces, opc, args, ans_opc, ans_args):
         args = [self.filter_arg(a, surfaces) for a in args]
-        ans_args = sorted([self.filter_arg(a, surfaces) for a in ans_args], key=hash)
+        ans_args = [self.filter_arg(a, surfaces) for a in ans_args]
         shape = Shape(opc, *args)
         assert shape.opc == ans_opc
         assert shape.args == tuple(ans_args)
@@ -253,6 +253,22 @@ class TestShape:
         polish = [self.filter_arg(a, surfaces) for a in polish]
         shape = Shape.from_polish_notation(polish)
         assert shape == geometry[case_no]
+
+    def test_from_polish_preserves_intersection_order(self, surfaces):
+        shape = Shape.from_polish_notation([surfaces[1], surfaces[2], "I", surfaces[3], "I"])
+
+        assert shape.get_words() == ["1", " ", "2", " ", "3"]
+
+    def test_from_polish_preserves_union_order(self, surfaces):
+        shape = Shape.from_polish_notation([surfaces[1], "C", surfaces[2], "I", surfaces[3], "U"])
+
+        assert shape.get_words() == ["-1", " ", "2", ":", "3"]
+
+    def test_equality_ignores_argument_order_with_duplicates(self, surfaces):
+        first = Shape("U", surfaces[1], surfaces[2], surfaces[1])
+        second = Shape("U", surfaces[1], surfaces[1], surfaces[2])
+
+        assert first == second
 
     @pytest.mark.parametrize(
         "case_no, expected",

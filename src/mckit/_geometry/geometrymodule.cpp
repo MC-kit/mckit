@@ -1,12 +1,15 @@
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 
 #include <numpy/arrayobject.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -15,6 +18,7 @@
 #include "box.h"
 #include "shape.h"
 #include "surface.h"
+#include "transformation.h"
 
 #include "box_doc.h"
 #include "surf_doc.h"
@@ -103,6 +107,56 @@ std::array<double, NDIM> as_dbl_vec(nb::handle obj)
     return {data[0], data[1], data[2]};
 }
 
+/// Converts an array-like rotation to a row-major 3x3 matrix.
+///
+/// Both a 3x3 matrix and a flat 9-element list are accepted. A flat list is
+/// interpreted in Fortran order, matching the MCNP rotation-parameter layout
+/// and the former NumPy implementation.
+std::array<double, NDIM * NDIM> as_matrix(nb::handle obj)
+{
+    PyObject *array = PyArray_FROM_OTF(obj.ptr(), NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if (array == nullptr)
+        throw nb::python_error();
+    nb::object holder = nb::steal<nb::object>(array);
+
+    const int ndim = PyArray_NDIM((PyArrayObject *)array);
+    const double *data = static_cast<const double *>(PyArray_DATA((PyArrayObject *)array));
+    std::array<double, NDIM * NDIM> result{};
+
+    if (ndim == 1 && PyArray_SIZE((PyArrayObject *)array) == NDIM * NDIM)
+    {
+        for (size_t i = 0; i < NDIM; ++i)
+            for (size_t j = 0; j < NDIM; ++j)
+                result[i * NDIM + j] = data[j * NDIM + i];
+        return result;
+    }
+
+    if (ndim == 2 && PyArray_DIM((PyArrayObject *)array, 0) == NDIM && PyArray_DIM((PyArrayObject *)array, 1) == NDIM)
+    {
+        for (size_t i = 0; i < NDIM * NDIM; ++i)
+            result[i] = data[i];
+        return result;
+    }
+
+    throw std::invalid_argument("Transformation: wrong number of rotation parameters.");
+}
+
+/// Converts an array-like 3x3 matrix in C order.
+std::array<double, NDIM * NDIM> as_matrix_c(nb::handle obj)
+{
+    PyObject *array = PyArray_FROM_OTF(obj.ptr(), NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if (array == nullptr)
+        throw nb::python_error();
+    nb::object holder = nb::steal<nb::object>(array);
+    if (PyArray_SIZE((PyArrayObject *)array) != NDIM * NDIM)
+        throw std::invalid_argument("Shape (3, 3) is expected");
+    const double *data = static_cast<const double *>(PyArray_DATA((PyArrayObject *)array));
+    std::array<double, NDIM * NDIM> result{};
+    for (size_t i = 0; i < NDIM * NDIM; ++i)
+        result[i] = data[i];
+    return result;
+}
+
 /// An owned array-like of points with shape (n, 3) or a single point.
 struct PointsView
 {
@@ -112,7 +166,7 @@ struct PointsView
         if (array == nullptr)
             throw nb::python_error();
         holder = nb::steal<nb::object>(array);
-        const int ndim = PyArray_NDIM((PyArrayObject *)array);
+        ndim = PyArray_NDIM((PyArrayObject *)array);
         if (ndim == 0 || ndim > 2)
             throw std::invalid_argument("Vector or matrix are expected");
         if (PyArray_DIM((PyArrayObject *)array, ndim - 1) != NDIM)
@@ -125,7 +179,25 @@ struct PointsView
     nb::object holder;
     const double *data = nullptr;
     size_t npts = 0;
+    int ndim = 0;
 };
+
+/// Applies a point or vector transformation to a single array-like or to an
+/// (n, 3) array of them, preserving the input rank.
+nb::object apply_points(const Transformation &tr, nb::handle obj, bool with_translation)
+{
+    PointsView points(obj);
+    std::vector<double> result(points.npts * NDIM);
+    for (size_t i = 0; i < points.npts; ++i)
+    {
+        const std::span<const double, NDIM> point(points.data + i * NDIM, NDIM);
+        const coords transformed = with_translation ? tr.apply2point(point) : tr.apply2vector(point);
+        std::copy(transformed.begin(), transformed.end(), result.begin() + static_cast<std::ptrdiff_t>(i * NDIM));
+    }
+    if (points.ndim == 1)
+        return make_array_1d(result.data(), NDIM);
+    return make_array_2d(result.data(), points.npts, NDIM);
+}
 
 /// Python-visible shape: owns the C++ shape tree and the cleaned argument
 /// tuple. The tuple keeps the child wrappers (and surface wrappers) alive,
@@ -150,6 +222,58 @@ NB_MODULE(geometry, m)
         throw nb::python_error();
 
     m.doc() = "Geometry native objects.";
+
+    nb::class_<Transformation>(m, "Transformation", "Rigid coordinate transformation.")
+        .def(
+            "__init__",
+            [](Transformation *self, nb::object translation, nb::object rotation, bool indegrees, bool inverted) {
+                const auto t = as_dbl_vec(translation);
+                if (rotation.is_none())
+                    new (self) Transformation(t, inverted);
+                else
+                {
+                    const auto u = as_matrix(rotation);
+                    new (self) Transformation(t, u, indegrees, inverted);
+                }
+            },
+            "translation"_a, "rotation"_a = nb::none(), "indegrees"_a = false, "inverted"_a = false)
+        .def_prop_ro("t", [](const Transformation &tr) { return make_array_1d(tr.t.data(), NDIM); })
+        .def_prop_ro("u", [](const Transformation &tr) { return make_array_2d(tr.u.data(), NDIM, NDIM); })
+        .def_prop_ro("is_identity_rotation", [](const Transformation &tr) { return tr.is_identity_rotation; })
+        .def_static(
+            "_from_normalized",
+            [](nb::object translation, nb::object rotation) {
+                return Transformation::from_normalized(as_dbl_vec(translation), as_matrix_c(rotation));
+            },
+            "translation"_a, "rotation"_a)
+        .def("rotation_degrees",
+             [](const Transformation &tr) {
+                 const auto degrees = tr.rotation_degrees();
+                 return make_array_1d(degrees.data(), NDIM * NDIM);
+             })
+        .def(
+            "apply2point", [](const Transformation &tr, nb::handle p) { return apply_points(tr, p, true); }, "p"_a)
+        .def(
+            "apply2vector", [](const Transformation &tr, nb::handle v) { return apply_points(tr, v, false); }, "v"_a)
+        .def(
+            "apply2plane",
+            [](const Transformation &tr, nb::object v, double k) {
+                const auto [rotated, offset] = tr.apply2plane(as_dbl_vec(v), k);
+                return nb::make_tuple(make_array_1d(rotated.data(), NDIM), offset);
+            },
+            "v"_a, "k"_a)
+        .def(
+            "apply2gq",
+            [](const Transformation &tr, nb::object m, nb::object v, double k) {
+                const auto [rotated_m, rotated_v, rotated_k] = tr.apply2gq(as_matrix_c(m), as_dbl_vec(v), k);
+                return nb::make_tuple(make_array_2d(rotated_m.data(), NDIM, NDIM),
+                                      make_array_1d(rotated_v.data(), NDIM), rotated_k);
+            },
+            "m"_a, "v"_a, "k"_a)
+        .def(
+            "apply2transform",
+            [](const Transformation &tr, const Transformation &other) { return tr.apply2transform(other); }, "tr"_a)
+        .def("reverse", [](const Transformation &tr) { return tr.reverse(); });
 
     nb::class_<Box>(m, "Box", BOX_DOC)
         .def(
@@ -246,10 +370,28 @@ NB_MODULE(geometry, m)
             "test_box",
             [](Surface &surface, nb::handle box) {
                 const Box &box_ref = as_box(box);
-                surface.last_box = 0;
+                surface.reset_cache();
                 return surface_test_box(&surface, &box_ref);
             },
-            "box"_a, SURF_TEST_BOX_DOC);
+            "box"_a, SURF_TEST_BOX_DOC)
+        .def(
+            "_func",
+            [](const Surface &surface, nb::object point) {
+                const auto x = as_dbl_vec(point);
+                double grad[NDIM] = {0, 0, 0};
+                const double value = surface.func(NDIM, x.data(), grad);
+                return nb::make_tuple(value, make_array_1d(grad, NDIM));
+            },
+            "point"_a, SURF_FUNC_DOC)
+        .def(
+            "_set_lcs",
+            [](Surface &surface, std::optional<Transformation> transformation) {
+                if (transformation.has_value())
+                    surface.set_lcs(*transformation);
+                else
+                    surface.set_lcs(Transformation::identity());
+            },
+            "transformation"_a, "Set the local coordinate system (None for the global system).");
 
     nb::class_<Plane, Surface>(m, "Plane", "Plane class")
         .def(

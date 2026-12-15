@@ -35,3 +35,18 @@
     "    0 if there are both points with positive and negative sense inside"                                           \
     "    the box"                                                                                                      \
     "    -1 if every point inside the box has negative sense."
+
+#define SURF_FUNC_DOC                                                                                                  \
+    "Evaluates the surface function at the point and returns its gradient."                                            \
+    ""                                                                                                                 \
+    "Parameters"                                                                                                       \
+    "----------"                                                                                                       \
+    "point : array_like[float]"                                                                                        \
+    "    Coordinates of the point to evaluate, shape=(3,)."                                                            \
+    ""                                                                                                                 \
+    "Returns"                                                                                                          \
+    "-------"                                                                                                          \
+    "value : float"                                                                                                    \
+    "    Deviation of the point from the surface. Its sign gives the sense."                                           \
+    "gradient : numpy.ndarray[float]"                                                                                  \
+    "    Gradient of the surface function at the point, shape=(3,)."

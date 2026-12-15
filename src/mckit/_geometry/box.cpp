@@ -35,9 +35,6 @@ Box::Box(std::span<const double, NDIM> center, std::span<const double, NDIM> ex,
     // Finding coordinates of box's corners
     for (int i = 0; i < NCOR; ++i)
     {
-        // @dvp: analysis of the algorithm
-        // daxpy( N, alpha, x, strideX, y, strideY )
-        // y += a*x
         // Let's define
         // w - half widths vector
         // A = [[ex], [ey], [ez]] - matrix with columns ex, ey, ez (rotation)
@@ -45,11 +42,8 @@ Box::Box(std::span<const double, NDIM> center, std::span<const double, NDIM> ex,
         // .* - element wise multiplication
         // then
         // corner[i] =  A . (perm[i] .* w) + center
-        std::span corner_row = corners[i];
-        vec_copy(center, corner_row);
-        vec_axpy(0.5 * perm[i][0] * xdim, ex, corner_row);
-        vec_axpy(0.5 * perm[i][1] * ydim, ey, corner_row);
-        vec_axpy(0.5 * perm[i][2] * zdim, ez, corner_row);
+        corners[i] =
+            center + (0.5 * perm[i][0] * xdim) * ex + (0.5 * perm[i][1] * ydim) * ey + (0.5 * perm[i][2] * zdim) * ez;
     }
 
     // Finding lower and upper bounds
@@ -81,10 +75,8 @@ void Box::generate_random_points(size_t npts, double *points) const
             d[j] = rng.next_double() - 0.5;
 
         std::span<double, NDIM> point_row(points + i * NDIM, NDIM);
-        vec_copy(center, point_row);
-        vec_axpy(d[0] * dx, ex, point_row);
-        vec_axpy(d[1] * dy, ey, point_row);
-        vec_axpy(d[2] * dz, ez, point_row);
+        const coords point = center + d[0] * dx * ex + d[1] * dy * ey + d[2] * dz * ez;
+        vec_copy(point, point_row);
     }
 }
 
@@ -93,14 +85,12 @@ void Box::test_points(size_t npts, const double *points, int *result) const
     const double dx = dims[0];
     const double dy = dims[1];
     const double dz = dims[2];
-    double delta[NDIM];
     double x, y, z;
     int i;
 
     for (i = 0; i < npts; ++i)
     {
-        vec_copy(std::span<const double, NDIM>(points + i * NDIM, NDIM), delta);
-        vec_axpy(-1, center, delta);
+        const coords delta = std::span<const double, NDIM>(points + i * NDIM, NDIM) - center;
         x = vec_dot(delta, ex) / dx;
         y = vec_dot(delta, ey) / dy;
         z = vec_dot(delta, ez) / dz;
@@ -121,8 +111,8 @@ std::pair<Box, Box> Box::split(int dir, double ratio) const
     if (dir == BOX_SPLIT_AUTODIR)
         dir = (int)vec_argmax_abs(dims);
 
-    double center1[NDIM], center2[NDIM], dims1[NDIM], dims2[NDIM];
-    const std::span<const double> basis[NDIM] = {ex, ey, ez};
+    double dims1[NDIM], dims2[NDIM];
+    const coords_span basis[NDIM] = {ex, ey, ez};
 
     // find new dimensions
     vec_copy(dims, dims1);
@@ -131,11 +121,8 @@ std::pair<Box, Box> Box::split(int dir, double ratio) const
     dims2[dir] *= 1 - ratio;
 
     // find new centers.
-    vec_copy(center, center1);
-    vec_copy(center, center2);
-
-    vec_axpy(-0.5 * dims2[dir], basis[dir], center1);
-    vec_axpy(0.5 * dims1[dir], basis[dir], center2);
+    const coords center1 = center - 0.5 * dims2[dir] * basis[dir];
+    const coords center2 = center + 0.5 * dims1[dir] * basis[dir];
 
     // subdivision index.
     char hb = high_bit(subdiv);
@@ -164,24 +151,18 @@ extern "C" void box_ieqcons(unsigned int m, double *result, unsigned int n, cons
 {
     Box *box = (Box *)f_data;
 
-    const std::span<const double, NDIM> basis[NDIM] = {box->ex, box->ey, box->ez};
-    double point[NDIM];
+    const coords_span basis[NDIM] = {box->ex, box->ey, box->ez};
     int i, j, mult;
 
     for (i = 0; i < 6; ++i)
     {
-        vec_copy(box->center, point);
         mult = 2 * (i % 2) - 1;
         j = i % 3;
-        vec_axpy(mult * box->dims[j], basis[j], point);
+        const coords point = box->center + mult * box->dims[j] * basis[j];
         result[i] = mult * (vec_dot(basis[j], std::span(x, NDIM)) - vec_dot(basis[j], point));
 
         if (grad != nullptr)
-        {
-            std::span<double, NDIM> grad_row(grad + i * NDIM, NDIM);
-            vec_copy(basis[j], grad_row);
-            vec_scale(mult, grad_row);
-        }
+            vec_copy(mult * basis[j], std::span<double, NDIM>(grad + i * NDIM, NDIM));
     }
 }
 
@@ -189,16 +170,9 @@ static double min_func(unsigned int n, const double *x, double *grad, void *f_da
 {
     Box *data = (Box *)f_data;
     const std::span<const double, NDIM> x_span(x, NDIM);
+    const coords delta = x_span - data->center;
     if (grad != nullptr)
-    {
-        std::span<double, NDIM> grad_span(grad, NDIM);
-        vec_copy(x_span, grad_span);
-        vec_axpy(-1, data->center, grad_span);
-        vec_scale(2, grad_span);
-    }
-    double delta[NDIM];
-    vec_copy(x_span, delta);
-    vec_axpy(-1, data->center, delta);
+        vec_copy(2 * delta, std::span<double, NDIM>(grad, NDIM));
     return vec_dot(delta, delta);
 }
 

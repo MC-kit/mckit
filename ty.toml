@@ -1,6 +1,5 @@
 [src]
 include = [ "src" ]  # TODO @dvp: add "tests" to typing checks
-# exclude = [ "**/*parser.py" ]
 
 [terminal]
 output-format = "concise"

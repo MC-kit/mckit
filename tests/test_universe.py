@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import sys
 import textwrap
 
@@ -15,7 +16,7 @@ from mckit.body import Body, Card, Shape
 from mckit.box import Box
 from mckit.material import Composition, Element, Material
 from mckit.parser import ParseResult, from_file, from_text
-from mckit.surface import Sphere, Surface, create_surface
+from mckit.surface import RCC, Sphere, Surface, create_surface
 from mckit.transformation import Transformation
 from mckit.universe import (
     NameClashError,
@@ -1079,6 +1080,70 @@ def test_save(universe, case, box, tmp_path):
         np.testing.assert_array_equal(test_f, test_a)
 
 
+def test_save_names_anonymous_surface_transformation(tmp_path, caplog):
+    tr = Transformation(translation=[5, 0, 0])
+    surface = Sphere([0, 0, 0], 1.0, transform=tr, name=1)
+    u = Universe([Body(Shape("S", surface), name=1)])
+    out = tmp_path / "anonymous-transformation.i"
+
+    with caplog.at_level(logging.INFO, logger="mckit.universe"):
+        u.save(out)
+
+    assert tr.name() == 1
+    assert "Assigned name TR1 to an anonymous transformation used by surface(s) 1" in caplog.text
+
+    text = out.read_text()
+    assert any(line.lstrip("*").startswith("TR1") for line in text.splitlines())
+
+    restored = from_file(out).universe
+    restored_surface = next(iter(restored.get_surfaces()))
+    assert restored_surface.transformation is not None
+    assert restored_surface.transformation.name() == 1
+    assert restored_surface._func([5, 0, 0])[0] == pytest.approx(-1.0)
+
+
+def test_save_names_anonymous_macrobody_transformation(tmp_path, caplog):
+    tr = Transformation(translation=[10, 0, 0])
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0, transform=tr, name=1)
+    u = Universe([Body(Shape("S", rcc), name=1)])
+    out = tmp_path / "anonymous-macrobody.i"
+
+    with caplog.at_level(logging.INFO, logger="mckit.universe"):
+        u.save(out)
+
+    assert tr.name() == 1
+    text = out.read_text()
+    assert "1 1 RCC 0 0 0 2 0 0 1 " in text
+    assert any(line.lstrip("*").startswith("TR1") for line in text.splitlines())
+
+    restored = from_file(out).universe
+    restored_rcc = next(iter(restored.get_surfaces()))
+    assert restored_rcc.transformation is not None
+    assert restored_rcc.transformation.name() == 1
+    assert restored_rcc._func([10.5, 0, 0])[0] < 0.0
+
+
+def test_save_reuses_name_of_equal_anonymous_transformation(tmp_path):
+    named = Transformation(translation=[5, 0, 0], name=42)
+    anonymous = Transformation(translation=[5, 0, 0])
+    u = Universe(
+        [
+            Body(Shape("S", Sphere([0, 0, 0], 1.0, transform=named, name=1)), name=1),
+            Body(Shape("S", Sphere([0, 0, 0], 2.0, transform=anonymous, name=2)), name=2),
+        ]
+    )
+    out = tmp_path / "equal-anonymous-transformation.i"
+
+    u.save(out)
+
+    assert anonymous.name() == 42
+    transformations = [
+        line for line in out.read_text().splitlines() if line.lstrip("*").startswith("TR")
+    ]
+    assert len(transformations) == 1
+    assert transformations[0].lstrip("*").startswith("TR42")
+
+
 @pytest.mark.parametrize(
     "case, rename",
     [
@@ -1126,7 +1191,7 @@ def test_save_exception2(tmp_path, universe, case, rename):
 
                 TR1 1 1 1
             """,
-            [],
+            [1],
         ),
         (
             """\
@@ -1138,7 +1203,7 @@ def test_save_exception2(tmp_path, universe, case, rename):
 
             TR1 1 1 1
             """,
-            [],
+            [1],
         ),
         (
             """\
@@ -1152,7 +1217,7 @@ def test_save_exception2(tmp_path, universe, case, rename):
             TR1 1 1 1
             TR2 -1 -1 -1
             """,
-            [],
+            [1, 2],
         ),
         (
             """\
@@ -1169,16 +1234,182 @@ def test_save_exception2(tmp_path, universe, case, rename):
             TR2 -1 -1 -1
             TR3  0 1 0
             """,
-            [3],
+            [1, 2, 3],
         ),
     ],
 )
 def test_collect_transformations(case: str, expected: list[int]) -> None:
-    """Only transformations to filling universes should remain in the model."""
+    """Surface and fill transformations should remain in the model."""
     case = textwrap.dedent(case)
     u = from_text(case).universe
     actual = sorted(map(int, map(Card.name, collect_transformations(u))))
     assert actual == expected
+
+
+def test_collect_transformations_keeps_distinct_names_of_equal_geometry() -> None:
+    """Equal transformations with different names must produce separate TR cards."""
+    case = textwrap.dedent(
+        """\
+        duplicate transformations
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 10 0 0
+        """
+    )
+    u = from_text(case).universe
+
+    actual = collect_transformations(u)
+    assert sorted(map(Card.name, actual)) == [1, 2]
+
+
+def test_save_writes_all_distinct_transformations_with_equal_geometry(tmp_path) -> None:
+    """TR cards must not be collapsed when equal transformations have different names."""
+    case = textwrap.dedent(
+        """\
+        duplicate transformations
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 10 0 0
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "duplicate-transformations.i"
+
+    u.save(out)
+    text = out.read_text()
+    assert "*TR1 10 0 0" in text
+    assert "*TR2 10 0 0" in text
+
+    restored = from_file(out).universe
+    assert sorted(
+        int(c.transformation.name()) for c in restored if c.transformation is not None
+    ) == [1, 2]
+
+
+def test_save_names_anonymous_fill_transformation(tmp_path, caplog):
+    """Anonymous FILL transformations are named before output too."""
+    case = textwrap.dedent(
+        """\
+        fill transformation
+        1 0 -1 FILL=1 (2 0 0)
+        2 0 -2 U=1
+
+        1 so 1
+        2 so 2
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "fill-transformation.i"
+
+    with caplog.at_level(logging.INFO, logger="mckit.universe"):
+        u.save(out)
+
+    text = out.read_text()
+    assert "FILL=1(1)" in text
+    assert "*TR1 2 0 0" in text
+    assert "cell(s) 1 FILL" in caplog.text
+
+
+def test_rename_transformations() -> None:
+    """Named and anonymous transformations are renamed as one entity."""
+    tr = Transformation(translation=[1, 0, 0])
+    surface = create_surface("PX", 0, name=1, transform=tr)
+    u = Universe([Body(Shape("S", surface), name=1, TRCL=tr)])
+
+    u.rename(start_tr=7)
+
+    assert tr.name() == 7
+
+
+def test_name_clashes_transformations() -> None:
+    """Different transformations sharing a name are reported as a clash."""
+    case = textwrap.dedent(
+        """\
+        transformation clash
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 20 0 0
+        """
+    )
+    u = from_text(case).universe
+    transformations = {int(t.name()): t for t in collect_transformations(u)}
+    transformations[2].rename(1)
+
+    assert u.name_clashes()["transformation"] == {1: {u}}
+
+
+def test_name_clashes_transformations_allow_equal_geometry() -> None:
+    """Equal transformations may share a name without being a clash."""
+    case = textwrap.dedent(
+        """\
+        equal transformations
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=2
+
+        1 so 1
+        2 so 2
+
+        TR1 10 0 0
+        TR2 10 0 0
+        """
+    )
+    u = from_text(case).universe
+    transformations = {int(t.name()): t for t in collect_transformations(u)}
+    transformations[2].rename(1)
+
+    assert "transformation" not in u.name_clashes()
+
+
+def test_trcl_round_trip(tmp_path) -> None:
+    """Named and inline TRCL attributes survive a save/parse round trip."""
+    case = textwrap.dedent(
+        """\
+        trcl test
+        1 0 -1 TRCL=1
+        2 0 -2 TRCL=(1 2 3)
+        3 0 -3 *TRCL=(4 5 6 30 60 90 120 30 90 90 90 0)
+
+        1 so 1
+        2 so 2
+        3 so 3
+
+        TR1 10 0 0
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "trcl.i"
+    u.save(out)
+    text = out.read_text()
+
+    # Anonymous TRCL transformations are named before output, just like
+    # surface transformations.
+    assert "TRCL=1" in text
+    assert "TRCL=2" in text
+    assert "TRCL=3" in text
+    assert "*TR1 10 0 0" in text
+    assert "*TR2 1 2 3" in text
+    assert "*TR3 4 5 6 " in text
+
+    restored = from_file(out).universe
+    assert [c.name() for c in restored] == [c.name() for c in u]
+    assert [c.transformation for c in restored] == [c.transformation for c in u]
+    for cell in restored:
+        assert cell.transformation is not None
 
 
 def test_str(universe) -> None:

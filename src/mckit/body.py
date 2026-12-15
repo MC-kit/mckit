@@ -7,7 +7,7 @@ import os
 from collections.abc import Generator
 from copy import deepcopy
 from functools import reduce
-from itertools import groupby, permutations, product
+from itertools import product
 from logging import getLogger
 from multiprocessing import Pool
 
@@ -187,29 +187,25 @@ class Shape(_Shape):
 
     _get_words = get_words  # old name was private
 
-    def __eq__(self, other) -> bool:  # noqa: PLR0911
+    def __eq__(self, other) -> bool:
         if self is other:
             return True
-        if self.opc != other.opc:
+        if not isinstance(other, Shape) or self.opc != other.opc:
             return False
         if self.opc in {"E", "R"}:  # empty or whole space
             return True
         if len(self.args) != len(other.args):
             return False
-        self_groups = {k: list(v) for k, v in groupby(self.args, key=hash)}
-        other_groups = {k: list(v) for k, v in groupby(other.args, key=hash)}
-        for hash_value, entities in self_groups.items():
-            if hash_value not in other_groups:
+        # Argument order is irrelevant, so match equal arguments one by one.
+        unmatched = list(other.args)
+        for arg in self.args:
+            for i, candidate in enumerate(unmatched):
+                if arg == candidate:
+                    del unmatched[i]
+                    break
+            else:
                 return False
-            if len(entities) != len(other_groups[hash_value]):
-                return False
-            for other_entities in permutations(other_groups[hash_value]):
-                for se, oe in zip(entities, other_entities, strict=False):
-                    if not (se == oe):
-                        break
-                else:
-                    return True
-        return False
+        return not unmatched
 
     def __hash__(self) -> int:
         return cast(int, self._hash)
@@ -542,9 +538,9 @@ class Shape(_Shape):
             elif op == "C":
                 operands.append(operands.pop().complement())
             else:
-                arg1 = operands.pop()
-                arg2 = operands.pop()
-                operands.append(Shape(op, arg1, arg2))
+                right = operands.pop()
+                left = operands.pop()
+                operands.append(Shape(op, left, right))
         return operands.pop()
 
 
@@ -575,7 +571,7 @@ def _clean_args(
         while i < len(shapes):
             if shapes[i].opc == opc:
                 a = shapes.pop(i)
-                shapes.extend(cast("tuple[Shape, ...]", a.args))
+                shapes[i:i] = cast("list[Shape]", list(a.args))
             else:
                 i += 1
 
@@ -594,15 +590,6 @@ def _clean_args(
                     return "R", []
             i += 1
         # TODO dvp: make args unique: args = list(set(args))
-
-        # TODO @dvp: this sorting looks useless, we'd better have deterministic sort by type,number,
-        #            sense, complexity, and so on, or just keep the existing order without sorting at all.
-        #            Check why whithout the following the order of shapes changes from the original:
-        # home/dvp/dev/mckit/tests/parser/test_mcnp_input_parser.py:355:
-        # in test_complementary_cell_reference_resolved_in_second_pass
-        # assert re.match(r"^1\s+0\s+-10\s+20$", first_cell_spec), (
-        #            Remove the sorting in that place and below, may be, revise tests.
-        shapes.sort(key=hash)
 
         if len(shapes) == 0:
             opc = "E" if opc == "U" else "R"

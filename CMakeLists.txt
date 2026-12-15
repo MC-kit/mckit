@@ -28,6 +28,14 @@ endif()
 
 cmake_print_variables(SKBUILD_PROJECT_VERSION SKBUILD_STATE)
 
+# CMake's platform modules initialize CMAKE_BUILD_TYPE to a toolchain-specific
+# default (Debug for MSVC single-config generators) during project(), even when
+# the user did not request a build type. Remember whether one was requested
+# explicitly so SetBuildType can tell it apart from that implicit default.
+if(DEFINED CMAKE_BUILD_TYPE OR DEFINED ENV{CMAKE_BUILD_TYPE})
+    set(MCKIT_BUILD_TYPE_EXPLICIT ON)
+endif()
+
 project(
     ${SKBUILD_PROJECT_NAME}
     VERSION ${SKBUILD_PROJECT_VERSION}
@@ -79,6 +87,7 @@ add_library(
     src/mckit/_geometry/box.cpp
     src/mckit/_geometry/shape.cpp
     src/mckit/_geometry/surface.cpp
+    src/mckit/_geometry/transformation.cpp
     src/mckit/_geometry/stats.h
     src/mckit/_geometry/rand.h
     src/mckit/_geometry/vecops.h
@@ -106,7 +115,15 @@ format(geometry_objs src/mckit/_geometry)
 # when ctest testing coverage reaches at least 80% include(ClangTidy)
 # AddClangTidy(geometry_objs)
 
-nanobind_add_module(geometry src/mckit/_geometry/geometrymodule.cpp)
+# nanobind must be told explicitly that it targets a free-threaded interpreter,
+# so that the extension declares itself safe to run without the GIL (PEP 703).
+# 'NB_FREE_THREADED' is computed by nanobind from the interpreter ABI tag.
+set(MCKIT_NANOBIND_OPTIONS "")
+if(NB_FREE_THREADED)
+    list(APPEND MCKIT_NANOBIND_OPTIONS FREE_THREADED)
+endif()
+
+nanobind_add_module(geometry ${MCKIT_NANOBIND_OPTIONS} src/mckit/_geometry/geometrymodule.cpp)
 target_link_libraries(geometry PUBLIC geometry_objs)
 if(NOT WIN32)
     target_link_libraries(geometry PUBLIC pthread m dl)

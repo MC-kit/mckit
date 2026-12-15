@@ -8,7 +8,6 @@ import sys
 
 from collections import defaultdict
 from collections.abc import Callable, Container, Generator, Iterable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
 from io import StringIO
@@ -25,7 +24,6 @@ from .box import GLOBAL_BOX, Box
 from .material import Composition, Material
 from .surface import Plane, Surface
 from .transformation import Transformation
-from .utils import accept, on_unknown_acceptor
 
 if TYPE_CHECKING:
     from .types import NPFloat64Array, NPInt32Array
@@ -36,6 +34,7 @@ __all__ = [
     "UniverseAnalyser",
     "cell_selector",
     "collect_transformations",
+    "name_anonymous_transformations",
     "produce_universes",
     "surface_selector",
 ]
@@ -649,8 +648,29 @@ class Universe:
         universe_stat = Universe._produce_stat(universe_to_name_dummy)
         if universe_stat:
             stat["universe"] = universe_stat
-        # TODO @dvp: handle transformations here
+        transformations_stat = Universe._transformation_clashes(universes)
+        if transformations_stat:
+            stat["transformation"] = transformations_stat
         return stat
+
+    @staticmethod
+    def _transformation_clashes(
+        universes: Iterable[Universe],
+    ) -> dict[Name, set[Universe]]:
+        """Finds transformation names that denote different geometries."""
+        by_name: dict[Name, list[tuple[Transformation, Universe]]] = defaultdict(list)
+        for u in universes:
+            for tr in _scan_transformations(u, recursive=False):
+                name = tr.name()
+                if name is not None:
+                    by_name[cast(Name, name)].append((tr, u))
+
+        clashes: dict[Name, set[Universe]] = {}
+        for name, items in by_name.items():
+            first = items[0][0]
+            if any(tr != first for tr, _ in items[1:]):
+                clashes[name] = {u for _, u in items}
+        return clashes
 
     @staticmethod
     def _produce_stat(names: dict[Universe, list[Name]]) -> dict[Name, set[Universe]]:
@@ -686,8 +706,6 @@ class Universe:
         name
             ... for the universe. Default: None.
         """
-        # TODO dvp: implement transformations renaming
-        assert start_tr is None, "Transformation renaming is not implemented yet"
         if name is not None:  # name may be 0 to convert this to root universe
             if name < 0:
                 msg = f"Universe name {name} < 0"
@@ -717,6 +735,12 @@ class Universe:
                 if m not in self._common_materials:
                     m.rename(cast(Name, start_mat))
                     start_mat += 1
+        if start_tr is not None:
+            # Anonymous transformations are renamed too: the caller asked for
+            # sequential transformation names, so they should be materialized.
+            for tr in sorted(_scan_transformations(self, recursive=False), key=_transformation_key):
+                tr.rename(cast(Name, start_tr))
+                start_tr += 1
 
     def check_clashes(self) -> None:
         result = self.name_clashes()
@@ -731,6 +755,9 @@ class Universe:
     ):
         """Saves the universe into file."""
         # NOTE dvp: Don't try to resolve names here, the object shouldn't change on save() function.
+        # The only exception is anonymous transformations: surface cards and cell options
+        # reference transformations by number only, so the names are assigned right before
+        # output.
         # self.check_clashes()
 
         if check_clashes:
@@ -741,8 +768,13 @@ class Universe:
                 analyser.print_duplicates_map(stream=out)
                 raise NameClashError(out.getvalue())
 
+        name_anonymous_transformations(self)
         transformations_set = collect_transformations(self)
-        transformations = sorted(transformations_set, key=_key) if transformations_set else None
+        transformations = (
+            sorted({cast(Name, t.name()): t for t in transformations_set}.values(), key=_key)
+            if transformations_set
+            else None
+        )
         universes = self.get_universes()
         cells: list[Body] = []
         surfaces: list[Surface] = []
@@ -958,78 +990,119 @@ def produce_universes(cells: Iterable[Body]) -> Universe:
     return top_universe
 
 
-def collect_transformations(universe: Universe, recursive: bool = True) -> set[Transformation]:
-    def add_surface_transformation(aggregator: set[Transformation], surface: Surface) -> None:
-        transformation = surface.transformation
-        if transformation and transformation.name():
-            aggregator.add(transformation)
+def _scan_transformations(universe: Universe, recursive: bool = True) -> list[Transformation]:
+    """Returns all transformations referenced by the universe.
 
-    def at_surface(
-        aggregator: set[Transformation], s: Surface | Shape | Body
-    ) -> set[Transformation]:
-        if isinstance(s, Surface):
-            add_surface_transformation(aggregator, s)
-        elif isinstance(s, Shape):
-            aggregator.update(accept(s, visit_shape))
-        else:  # pragma: no cover - at_surface only receives items of a Shape, never a Body
-            assert isinstance(s, Body)
-            aggregator.update(accept(s, visit_body))
-        return aggregator
+    References to the same transformation object are reported once. Distinct
+    transformations with equal geometry are kept: they can have different names
+    and must be written as separate ``TR`` cards.
+    """
+    found: dict[int, Transformation] = {}
 
-    @contextmanager
-    def visit_shape(
-        s: Surface | Body | Shape,
-    ) -> Generator[
-        tuple[Callable[[set[Transformation], Surface], set[Transformation]], set[Transformation]]
-    ]:
-        if isinstance(s, Surface | Body | Shape):
-            yield at_surface, set()
-        else:  # pragma: no cover - visit_shape is entered only with Surface or Shape wrappers
-            on_unknown_acceptor(s)  # type: ignore[unreachable]
+    def add(transformation: Transformation | None) -> None:
+        if transformation is not None:
+            found.setdefault(id(transformation), transformation)
 
-    def at_shape(aggregator: set[Transformation], s: Surface | Body | Shape) -> set[Transformation]:
-        if isinstance(s, Surface):
-            add_surface_transformation(aggregator, s)
-            return aggregator
-        aggregator.update(accept(s, visit_shape))
-        return aggregator
-
-    @contextmanager
-    def visit_body(b: Body):
-        if isinstance(b, Body):
-            yield at_shape, set()
-        else:  # pragma: no cover - visit_body is entered only with Body instances
-            on_unknown_acceptor(b)  # type: ignore[unreachable]
-
-    def at_body(aggregator: set[Transformation], b: Body) -> set[Transformation]:
-        body_transformation = b.transformation
-        if body_transformation and body_transformation.name():
-            aggregator.add(body_transformation)
-        if recursive:
-            fill = b.filling
+    def scan_universe(u: Universe) -> None:
+        for surface in u.scan_surfaces():
+            add(surface.transformation)
+        for body in u:
+            add(body.transformation)
+            fill = body.filling
             if fill is not None:
-                fill_universe = cast("Universe", fill.universe)
-                fill_transformation = fill.transformation
-                if fill_transformation and fill_transformation.name():
-                    aggregator.add(fill_transformation)
-                aggregator.update(collect_transformations(fill_universe))
-        aggregator.update(accept(b, visit_body))
-        return aggregator
+                add(fill.transformation)
+                fill_universe = fill.universe
+                if recursive and isinstance(fill_universe, Universe):
+                    scan_universe(fill_universe)
 
-    @contextmanager
-    def visit_universe(
-        u: Universe,
-    ) -> Generator[
-        tuple[Callable[[set[Transformation], Body], set[Transformation]], set[Transformation]]
-    ]:
-        if isinstance(u, Universe):
-            yield at_body, set()
-            # TODO dvp:  set() is not a valid choice as aggregator considering
-            #        cases when names differ but transformations are equal by values
-        else:  # pragma: no cover - visit_universe is entered only with a Universe
-            on_unknown_acceptor(u)  # type: ignore[unreachable]
+    scan_universe(universe)
+    return list(found.values())
 
-    return cast(set[Transformation], accept(universe, visit_universe))
+
+def collect_transformations(universe: Universe, recursive: bool = True) -> list[Transformation]:
+    """Collects named transformations referenced by the model.
+
+    The transformations are collected from surfaces, cell ``TRCL`` attributes,
+    and cell ``FILL`` attributes. References to the same transformation object
+    are reported once, while distinct transformations with equal geometry but
+    different names are all returned: they must be written as separate ``TR``
+    cards.
+
+    Parameters
+    ----------
+    universe
+        The universe to scan.
+    recursive
+        Whether to descend into filled universes. Default: True.
+
+    Returns
+    -------
+        The transformations in discovery order.
+    """
+    return [tr for tr in _scan_transformations(universe, recursive) if tr.name()]
+
+
+def name_anonymous_transformations(universe: Universe) -> dict[int, Name]:
+    """Gives unused names to anonymous transformations used by the model.
+
+    Transformations attached to surfaces, cell ``TRCL`` attributes, and cell
+    ``FILL`` attributes are written to MCNP as ``TR`` cards. This function
+    assigns such names before output.
+
+    An anonymous transformation reuses the name of an already named
+    transformation with the same geometry, so equal transformations do not
+    produce duplicate cards. The transformations are renamed in place, which
+    keeps repeated saves stable.
+
+    Parameters
+    ----------
+    universe
+        The universe to scan, including the inner universes.
+
+    Returns
+    -------
+        Mapping from ``id()`` of a renamed transformation to its new name.
+    """
+    named = collect_transformations(universe)
+    name_by_value: dict[Transformation, Name] = {
+        tr: cast(Name, tr.name()) for tr in named if tr.name() is not None
+    }
+    next_name = max((int(n) for n in name_by_value.values()), default=0) + 1
+
+    anonymous: dict[int, tuple[Transformation, list[str]]] = {}
+
+    def remember(tr: Transformation | None, usage: str) -> None:
+        if tr is None or tr.name() is not None:
+            return
+        _, usages = anonymous.setdefault(id(tr), (tr, []))
+        usages.append(usage)
+
+    for u in sorted(universe.get_universes(), key=_key):
+        for s in sorted(u.get_surfaces(), key=_key):
+            remember(s.transformation, f"surface(s) {s.name()}")
+        for c in sorted(u, key=_key):
+            body = cast("Body", c)
+            remember(body.transformation, f"cell(s) {body.name()} TRCL")
+            fill = body.filling
+            if fill is not None:
+                remember(fill.transformation, f"cell(s) {body.name()} FILL")
+
+    assigned: dict[int, Name] = {}
+    for obj_id, (tr, usages) in anonymous.items():
+        name = name_by_value.get(tr)
+        if name is None:
+            name = cast(Name, next_name)
+            next_name += 1
+            name_by_value[tr] = name
+        tr.rename(name)
+        assigned[obj_id] = name
+        _LOG.info(
+            "Assigned name TR%s to an anonymous transformation used by %s.",
+            name,
+            ", ".join(usages),
+        )
+
+    return assigned
 
 
 # TODO dvp: it's possible to generalize visiting introducing class Visitor
@@ -1199,3 +1272,9 @@ class UniverseAnalyser:
 
 def _key(c: Body | Surface | Composition | Universe | Transformation) -> Name:
     return cast(Name, c.name())
+
+
+def _transformation_key(tr: Transformation) -> tuple[bool, int]:
+    """Sorts named transformations first, then anonymous ones in discovery order."""
+    name = tr.name()
+    return (name is None, 0 if name is None else int(name))
