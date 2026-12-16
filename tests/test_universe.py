@@ -1080,6 +1080,77 @@ def test_save(universe, case, box, tmp_path):
         np.testing.assert_array_equal(test_f, test_a)
 
 
+ORDERED_MODEL = textwrap.dedent(
+    """\
+    model order
+    3 3 -3.0 -30 TRCL=3 imp:n=1
+    1 1 -1.0 -10 TRCL=1 imp:n=1
+    2 2 -2.0 -20 TRCL=2 imp:n=1
+
+    30 so 3
+    10 so 1
+    20 so 2
+
+    M3 3001 1
+    M1 1001 1
+    M2 2001 1
+    TR3 3 0 0
+    TR1 1 0 0
+    TR2 2 0 0
+    """
+)
+
+
+def test_save_preserves_model_order(tmp_path) -> None:
+    """The regular save keeps cells, surfaces, materials, and TR cards in model order."""
+    u = from_text(ORDERED_MODEL).universe
+    out = tmp_path / "order.i"
+
+    u.save(out)
+    saved = from_file(out)
+
+    assert [c.name() for c in saved.cells] == [3, 1, 2]
+    assert [s.name() for s in saved.surfaces or []] == [30, 10, 20]
+    assert [m.name() for m in saved.compositions or []] == [3, 1, 2]
+    assert [t.name() for t in saved.transformations or []] == [3, 1, 2]
+
+
+def test_save_sorted_orders_cards_by_name(tmp_path) -> None:
+    """The sorted save orders cards by name instead of model order."""
+    u = from_text(ORDERED_MODEL).universe
+    out = tmp_path / "order-sorted.i"
+
+    u.save_sorted(out)
+    saved = from_file(out)
+
+    assert [c.name() for c in saved.cells] == [1, 2, 3]
+    assert [s.name() for s in saved.surfaces or []] == [10, 20, 30]
+    assert [m.name() for m in saved.compositions or []] == [1, 2, 3]
+    assert [t.name() for t in saved.transformations or []] == [1, 2, 3]
+
+
+def test_save_follows_fill_order_across_universes(tmp_path) -> None:
+    """Filled universes are saved in the order their cells are discovered."""
+    case = textwrap.dedent(
+        """\
+        nested
+        9 0 -9 fill=2 imp:n=0
+        1 0 -1 u=2 imp:n=1
+
+        9 so 9
+        1 so 1
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "nested.i"
+
+    u.save(out)
+    saved = from_file(out)
+
+    assert [c.name() for c in saved.cells] == [9, 1]
+    assert [s.name() for s in saved.surfaces or []] == [9, 1]
+
+
 def test_save_names_anonymous_surface_transformation(tmp_path, caplog):
     tr = Transformation(translation=[5, 0, 0])
     surface = Sphere([0, 0, 0], 1.0, transform=tr, name=1)

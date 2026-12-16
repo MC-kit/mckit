@@ -343,7 +343,7 @@ def test_complementary_cell_reference_resolved_in_second_pass(data, cd_tmpdir) -
     out = Path("complementary-cell-saved.mcnp")
     result.universe.save(out)
     # save() normalizes the text (drops the title and comments, adds U=0,
-    # reorders the geometry), so compare the models semantically.
+    # expands # references), so compare the models semantically.
     result2 = from_file(out)
     assert [c.name() for c in result2.cells] == [1, 2, 3, 4]
     points = np.linspace([-40, -40, -40], [40, 40, 40], 100)

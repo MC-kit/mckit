@@ -180,7 +180,9 @@ class Universe:
     rename(start_cell, start_surf, start_mat, start_tr)
         Renames all entities contained in the universe.
     save(filename)
-        Saves the universe to file.
+        Saves the universe to file, preserving the model order.
+    save_sorted(filename)
+        Saves the universe to file with cards sorted by name.
     select(cell, selector)
         Selects specified entities.
     set_common_materials(com_mat)
@@ -602,12 +604,35 @@ class Universe:
         -------
             A set of all the universes.
         """
-        universes: set[Universe] = {self}
-        for c in self:
-            if c.filling is not None:
-                u = cast("Universe", c.filling.universe)
-                universes.update(u.get_universes())
-        return universes
+        return set(self.scan_universes())
+
+    def scan_universes(self) -> Generator[Universe]:
+        """Yields self and all inner universes in discovery order.
+
+        The universe itself is yielded first. Filled universes are yielded in
+        the order their ``FILL`` attributes are encountered while scanning
+        cells, which keeps the output stable from one save to another.
+
+        Yields
+        ------
+            This universe and all the universes nested in it.
+        """
+        seen: set[int] = set()
+
+        def scan(universe: Universe) -> Generator[Universe]:
+            if id(universe) in seen:
+                return
+            seen.add(id(universe))
+            yield universe
+            for cell in universe:
+                filling = cell.filling
+                if filling is None:
+                    continue
+                inner = filling.universe
+                if isinstance(inner, Universe):
+                    yield from scan(inner)
+
+        yield from scan(self)
 
     def name(self) -> Name:
         """Gets numeric name of the universe."""
@@ -747,19 +772,12 @@ class Universe:
         if result:
             raise NameClashError(result)
 
-    def save(
-        self,
-        filename: str | Path,
-        encoding: str = "utf8",
-        check_clashes: bool = True,
-    ):
-        """Saves the universe into file."""
+    def _prepare_save(self, check_clashes: bool) -> None:
+        """Checks the model and materializes anonymous transformations."""
         # NOTE dvp: Don't try to resolve names here, the object shouldn't change on save() function.
         # The only exception is anonymous transformations: surface cards and cell options
         # reference transformations by number only, so the names are assigned right before
         # output.
-        # self.check_clashes()
-
         if check_clashes:
             analyser = UniverseAnalyser(self)
             if not analyser.we_are_all_clear():
@@ -769,6 +787,91 @@ class Universe:
                 raise NameClashError(out.getvalue())
 
         name_anonymous_transformations(self)
+
+    @staticmethod
+    def _write_cards(filename: str | Path, encoding: str, cards: list[str]) -> None:
+        if isinstance(filename, str):
+            filename = Path(filename)
+        with filename.open(mode="w", encoding=encoding) as f:
+            f.write("\n".join(cards))
+
+    def save(
+        self,
+        filename: str | Path,
+        encoding: str = "utf8",
+        check_clashes: bool = True,
+    ):
+        """Saves the universe into file, preserving the model order.
+
+        Cells are written in universe order. Surfaces and materials follow the
+        order of their first use, and transformations follow the order of their
+        first reference. Use :meth:`save_sorted` to write cards sorted by name
+        instead.
+        """
+        self._prepare_save(check_clashes)
+
+        universes = list(self.scan_universes())
+        cells = [cell for universe in universes for cell in universe]
+
+        surfaces: list[Surface] = []
+        seen_surfaces: set[int | None] = set()
+        for universe in universes:
+            for surface in universe.scan_surfaces():
+                name = surface.name()
+                if name not in seen_surfaces:
+                    seen_surfaces.add(name)
+                    surfaces.append(surface)
+
+        materials: list[Composition] = []
+        seen_materials: set[int | None] = set()
+        for cell in cells:
+            material = cell.material()
+            if material is None:
+                continue
+            composition = material.composition
+            name = composition.name()
+            if name not in seen_materials:
+                seen_materials.add(name)
+                materials.append(composition)
+        # Common materials may be set explicitly without being referenced by
+        # any cell, so keep them too. They have no model order to preserve, so
+        # write them sorted to stay deterministic.
+        for composition in sorted(self._common_materials, key=_key):
+            name = composition.name()
+            if name not in seen_materials:
+                seen_materials.add(name)
+                materials.append(composition)
+
+        transformations: list[Transformation] = []
+        seen_transformations: set[int | None] = set()
+        for transformation in collect_transformations(self):
+            name = transformation.name()
+            if name not in seen_transformations:
+                seen_transformations.add(name)
+                transformations.append(transformation)
+
+        cards: list[str] = [self.verbose_name]
+        # TODO @dvp: output comment here prepending each line with "c ", if not present already
+        cards.extend(x.mcnp_repr() for x in cells)
+        cards.append("")
+        cards.extend(x.mcnp_repr() for x in surfaces)
+        cards.append("")
+        if transformations:
+            cards.extend(x.mcnp_repr() for x in transformations)
+        if materials:
+            cards.extend(x.mcnp_repr() for x in materials)
+        cards.append("")
+        self._write_cards(filename, encoding, cards)
+
+    def save_sorted(
+        self,
+        filename: str | Path,
+        encoding: str = "utf8",
+        check_clashes: bool = True,
+    ):
+        """Saves the universe into file with all cards sorted by name."""
+        self._prepare_save(check_clashes)
+
         transformations_set = collect_transformations(self)
         transformations = (
             sorted({cast(Name, t.name()): t for t in transformations_set}.values(), key=_key)
@@ -795,10 +898,7 @@ class Universe:
         if materials:
             cards.extend(x.mcnp_repr() for x in materials)
         cards.append("")
-        if isinstance(filename, str):
-            filename = Path(filename)
-        with filename.open(mode="w", encoding=encoding) as f:
-            f.write("\n".join(cards))
+        self._write_cards(filename, encoding, cards)
 
     def select(self, selector: Callable[[Body], list[Body | Surface]], inner: bool = False):
         """Selects specified entities.
