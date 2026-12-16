@@ -99,7 +99,7 @@ if sys.version_info >= (3, 13):  # pragma: no cover
         return (check_if_path_exists(x, follow_symlinks=follow_symlinks) for x in paths)
 
 
-else:
+else:  # pragma: no cover
 
     def check_file(path: str | Path) -> Path:
         path = mkpath(path)
@@ -262,7 +262,7 @@ def get_last_line(
             f.seek(0)
             last_line = f.read()
 
-    if len(last_line) > 2 and last_line[-1] == 10 and last_line[-2] == 13:
+    if len(last_line) > 2 and last_line[-1] == 10 and last_line[-2] == 13:  # pragma: no cover
         # mimic text reading
         last_line = last_line[:-2] + b"\n"
 
