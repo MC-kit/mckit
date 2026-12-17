@@ -17,10 +17,11 @@ alias c := check
 set dotenv-load
 
 default_python := "3.15"
-TITLE := `uv version`
-VERSION := `uv version --short`
+export TITLE := `uv version`
+export VERSION := `uv version --short`
 log := "warn"
 export JUST_LOG := log
+export HOST := "$(hostname)"
 
 @_default:
     just --list
@@ -186,7 +187,7 @@ typeguard *args:
     uv run python tools/compare_benchmarks.py \
         --baseline .cache/benchmarks/baseline.json \
         --current .cache/benchmarks/current.json \
-        --output becnhmarks-report.md \
+        --output benchmarks/reports/{{ HOST }}.md \
         --threshold 15
     uv run python tools/check_regressions.py \
         --baseline .cache/benchmarks/baseline.json --current .cache/benchmarks/current.json \

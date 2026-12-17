@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import argparse
 import json
@@ -26,9 +26,9 @@ def load(path: str) -> tuple[dict[Any, Any], Any]:
 
 def fmt_time(seconds: float) -> str:
     """Человекочитаемое время: ns / us / ms / s."""
-    for unit, factor in (("s", 1e0), ("ms", 1e-3), ("us", 1e-6), ("ns", 1e-9)):
+    for unit, factor in (("s", 1.0), ("ms", 1e-3), ("us", 1e-6), ("ns", 1e-9)):
         if seconds >= factor:
-            return f"{seconds / factor:.3f} {unit}"
+            return f"{seconds / cast('float', factor):.3f} {unit}"
     return f"{seconds * 1e9:.1f} ns"
 
 
@@ -54,17 +54,19 @@ def main() -> int:
     rows, regressions, improvements = [], [], []
 
     for name, cur in current.items():
-        base = baseline.get(name)
+        base: dict[str, float] | None = baseline.get(name)
+        curr_mean: float = cur["mean"]
         if base is None:
-            rows.append((name, "—", fmt_time(cur["mean"]), "—", "new"))
+            rows.append((name, "—", fmt_time(curr_mean), "—", "new"))
             continue
-        delta_pct = (cur["mean"] - base["mean"]) / base["mean"] * 100.0
-        ratio = cur["mean"] / base["mean"] if base["mean"] else float("inf")
+        base_mean = base["mean"]
+        delta_pct = (curr_mean - base_mean) / base_mean * 100.0
+        ratio = curr_mean / base_mean if base_mean else float("inf")
         rows.append(
             (
                 name,
-                fmt_time(base["mean"]),
-                fmt_time(cur["mean"]),
+                fmt_time(base_mean),
+                fmt_time(curr_mean),
                 f"{delta_pct:+.1f}%",
                 f"x{ratio:.2f}",
             )
@@ -96,7 +98,9 @@ def main() -> int:
     report = "\n".join(lines) + "\n"
 
     if args.output:
-        Path(args.output).write_text(report, encoding="utf-8")
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(report, encoding="utf-8")
         print(f"Report written to {args.output}")
     print(report)
 
