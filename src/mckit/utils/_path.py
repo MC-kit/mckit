@@ -144,19 +144,23 @@ def make_dir(d: str | Path, *, parents=True, exist_ok=True) -> Path:
 mkdir = make_dir
 
 
-def make_dirs(*dirs: str | Path) -> Generator[Path]:
+def make_dirs(*dirs: str | Path, parents=True, exist_ok=True) -> Generator[Path]:
     """Create dirs, if not exist.
 
     Parameters
     ----------
     dirs
         directories to create
+    parents
+        allow to create parents
+    exist_ok
+        ignore, if exists
 
     Returns
     -------
     Generator of paths to created directories
     """
-    return (make_dir(f) for f in dirs)
+    return (make_dir(f, parents=parents, exist_ok=exist_ok) for f in dirs)
 
 
 mkdirs = make_dirs
