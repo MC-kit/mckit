@@ -1433,20 +1433,20 @@ class Cone(Surface, _Cone):
 
     def __init__(
         self,
-        apex: npt.NDArray[np.float64],
-        axis: npt.NDArray[np.float64],
+        apex: npt.ArrayLike,
+        axis: npt.ArrayLike,
         t2: float,
         sheet: int = 0,
         **options,
     ) -> None:
         _adopt_transform(options)
-        axis = np.asarray(axis, dtype=float)
+        axis = np.asarray(axis, dtype=np.float64)
         axis /= np.linalg.norm(axis)
         max_dir = np.argmax(np.abs(axis))
         if axis[max_dir] < 0:
             axis *= -1
             sheet *= -1
-        apex = np.asarray(apex, dtype=float)
+        apex = np.asarray(apex, dtype=np.float64)
         Surface.__init__(self, **options)
         _Cone.__init__(self, apex, axis, t2, sheet)
         self._sync_lcs()

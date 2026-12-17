@@ -859,6 +859,7 @@ class Body(Card):
         # pyrefly: ignore[bad-argument-type]
         return all(self.importance(c) == 0.0 for c in ["N", "P", "E"])  # pyright: ignore[reportArgumentType]
 
+    # noinspection unreachable-code
     def importance(self, particle: Literal["N", "P", "E"] = "N") -> float:
         """Retrieve importance of a cell for a particle kind.
 
@@ -871,8 +872,22 @@ class Body(Card):
         -------
         The importance value, if specified, zero otherwise.
         """
-        value = {"N": self._imp_n, "P": self._imp_p, "E": self._imp_e}.get(particle)
-        return 0.0 if value is None else value
+
+        def _revise(x: float | None) -> float:
+            if x is None:
+                return 0.0
+            return x
+
+        match particle:
+            case "N":
+                return _revise(self._imp_n)
+            case "P":
+                return _revise(self._imp_p)
+            case "E":
+                return _revise(self._imp_e)
+            case _:
+                msg = f"unknown particle kind: {particle}"
+                raise ValueError(msg)
 
     def is_equivalent_to(self, other):
         result = self.shape == other.shape

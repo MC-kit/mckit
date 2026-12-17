@@ -2124,7 +2124,7 @@ class TestBody:
     )
     def test_intersection(self, geometry, no1, no2, kwargs):
         body1 = Body(geometry[no1], **kwargs)
-        body2 = Body(geometry[no2], name="1001")
+        body2 = Body(geometry[no2], name=1001)
         body = body1.intersection(body2)
         assert body.shape == body1.shape.intersection(body2.shape)
         assert_options(body, kwargs)
@@ -2136,7 +2136,7 @@ class TestBody:
     )
     def test_union(self, geometry, no1, no2, kwargs):
         body1 = Body(geometry[no1], **kwargs)
-        body2 = Body(geometry[no2], name="1001")
+        body2 = Body(geometry[no2], name=1001)
         body = body1.union(body2)
         assert body.shape == body1.shape.union(body2.shape)
         assert_options(body, kwargs)
@@ -2532,7 +2532,7 @@ class TestBodyInternals:
 
     def test_create_rejects_unsuitable_geometry(self):
         with pytest.raises(TypeError, match="Geometry list or Shape is expected"):
-            Body("abc")
+            Body("abc")  # ty: ignore[invalid-argument-type]
 
     def test_hash_depends_on_name(self):
         px, py, _pz = _axes()
@@ -2560,6 +2560,12 @@ class TestBodyInternals:
         assert body.importance("E") == 0.0
         positive = Body(Shape("I", px, py), IMPN=2.5)
         assert positive.importance("N") == 2.5
+
+    def test_importance_of_unknown_particle(self):
+        px, py, _pz = _axes()
+        body = Body(Shape("I", px, py), IMPN=2.5)
+        with pytest.raises(ValueError, match="unknown particle"):
+            body.importance("X")  # ty: ignore[invalid-argument-type]
 
     def test_is_equivalent_to_with_fill(self):
         """Only the FILL presence matters beyond the shape, the universe value doesn't."""
