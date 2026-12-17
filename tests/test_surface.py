@@ -818,6 +818,7 @@ class TestSphere:
         surf_un = pass_through_pickle(surf)
         np.testing.assert_array_almost_equal(surf._center, surf_un._center)
         np.testing.assert_almost_equal(surf._radius, surf_un._radius)
+        assert surf == surf_un
         assert_same_state(surf, surf_un)
 
     surfs: Final = [
@@ -884,33 +885,29 @@ class TestSphere:
                 surfs,
                 [
                     "1 SO 1",
-                    "1 SO 1",
+                    "1 SO 1.0000000000005",
                     "1 SO 2",
                     "2 SX 5 4",
-                    "2 SX 5 4",
-                    "2 SX 5 4",
+                    "2 SX 5.0000000000010001 4",
+                    "2 SX 4.9999999999989999 4.0000000000010001",
                     "2 SY 5 4",
-                    "2 SY 5 4",
-                    "2 SY 5 4",
+                    "2 SY 5.0000000000010001 4",
+                    "2 SY 4.9999999999989999 4.0000000000010001",
                     "2 SZ 5 4",
-                    "2 SZ 5 4",
-                    "2 SZ 5 4",
-                    "3 SX 5 4",
-                    "3 SY 5 4",
-                    "3 SZ 5 4",
-                    "4 S 4.3 8.2 -1.4 3.5",
-                    "4 S 4.3 8.2 -1.4 3.5",
+                    "2 SZ 5.0000000000010001 4",
+                    "2 SZ 4.9999999999989999 4.0000000000010001",
+                    "3 SX 5 4.0000000000010001",
+                    "3 SY 5 3.9999999999989999",
+                    "3 SZ 5 4.0000000000010001",
+                    "4 S 4.2999999999999998 8.1999999999999993 -1.3999999999999999 3.5",
+                    "4 S 4.2999999999989997 8.2000000000009994 -1.400000000001 3.5000000000010001",
                 ],
                 strict=False,
             ),
         ),
     )
-    def test_mcnp_pretty_repr(self, surface, answer):
-        # s = surface.round()
-        s = surface
-        desc = s.mcnp_repr(pretty=True)
-        assert desc == answer
-        desc = s.mcnp_repr(pretty=False)
+    def test_mcnp_repr_exact(self, surface, answer):
+        desc = surface.mcnp_repr(numeric_format=NumericFormat.exact())
         assert desc == answer
 
     @pytest.mark.parametrize(
@@ -919,23 +916,23 @@ class TestSphere:
             zip(
                 surfs,
                 [
-                    "1 SO 1",
-                    "1 SO 1",
-                    "1 SO 2",
-                    "2 SX 5 4",
-                    "2 SX 5 4",
-                    "2 SX 5 4",
-                    "2 SY 5 4",
-                    "2 SY 5 4",
-                    "2 SY 5 4",
-                    "2 SZ 5 4",
-                    "2 SZ 5 4",
-                    "2 SZ 5 4",
-                    "3 SX 5 4",
-                    "3 SY 5 4",
-                    "3 SZ 5 4",
-                    "4 S 4.3 8.2 -1.4 3.5",
-                    "4 S 4.3 8.2 -1.4 3.5",
+                    "1 SO  1.0000000e+00",
+                    "1 SO  1.0000000e+00",
+                    "1 SO  2.0000000e+00",
+                    "2 SX  5.0000000e+00  4.0000000e+00",
+                    "2 SX  5.0000000e+00  4.0000000e+00",
+                    "2 SX  5.0000000e+00  4.0000000e+00",
+                    "2 SY  5.0000000e+00  4.0000000e+00",
+                    "2 SY  5.0000000e+00  4.0000000e+00",
+                    "2 SY  5.0000000e+00  4.0000000e+00",
+                    "2 SZ  5.0000000e+00  4.0000000e+00",
+                    "2 SZ  5.0000000e+00  4.0000000e+00",
+                    "2 SZ  5.0000000e+00  4.0000000e+00",
+                    "3 SX  5.0000000e+00  4.0000000e+00",
+                    "3 SY  5.0000000e+00  4.0000000e+00",
+                    "3 SZ  5.0000000e+00  4.0000000e+00",
+                    "4 S  4.3000000e+00  8.2000000e+00 -1.4000000e+00  3.5000000e+00",
+                    "4 S  4.3000000e+00  8.2000000e+00 -1.4000000e+00  3.5000000e+00",
                 ],
                 strict=False,
             ),
@@ -943,7 +940,8 @@ class TestSphere:
     )
     def test_mcnp_repr(self, surface, answer):
         desc = surface.mcnp_repr()
-        assert desc == answer, "Should print exact values"
+        assert desc == answer
+        assert surface.mcnp_repr(pretty=True) == answer
 
 
 class TestCylinder:
@@ -1049,6 +1047,7 @@ class TestCylinder:
         np.testing.assert_array_almost_equal(surf._pt, surf_un._pt)
         np.testing.assert_array_almost_equal(surf._axis, surf_un._axis)
         np.testing.assert_almost_equal(surf._radius, surf_un._radius)
+        assert surf == surf_un
         assert_same_state(surf, surf_un)
 
     surfs: Final = [
@@ -1136,13 +1135,16 @@ class TestCylinder:
                     "3 C/Y 1 -2 3",
                     "3 C/Z 1 -2 3",
                     "3 C/Z 1 -2 3",
+                    "4 C/X 1 -2 3",
+                    "4 C/Y 1 -2 3",
+                    "4 C/Z 1 -2 3",
                 ],
                 strict=False,
             ),
         ),
     )
-    def test_mcnp_prety_repr(self, surface, answer):
-        desc = surface.round().mcnp_repr(True)
+    def test_mcnp_rounded_repr_exact(self, surface, answer):
+        desc = surface.round().mcnp_repr(numeric_format=NumericFormat.exact())
         assert desc == answer
 
     @pytest.mark.parametrize(
@@ -1152,23 +1154,62 @@ class TestCylinder:
                 surfs,
                 [
                     "1 CX 1",
-                    "1 CX 1",
+                    "1 CX 1.0000000000005",
                     "1 CY 1",
-                    "1 CY 1",
+                    "1 CY 1.0000000000005",
                     "1 CZ 1",
-                    "1 CZ 1",
+                    "1 CZ 1.0000000000005",
                     "2 C/X 1 -2 3",
-                    "2 C/X 1 -2 3",
+                    "2 C/X 0.99999999999949996 -1.9999999999989999 2.9999999999989999",
                     "2 C/Y 1 -2 3",
-                    "2 C/Y 1 -2 3",
+                    "2 C/Y 0.99999999999949996 -1.9999999999989999 2.9999999999989999",
                     "2 C/Z 1 -2 3",
-                    "2 C/Z 1 -2 3",
+                    "2 C/Z 0.99999999999949996 -1.9999999999989999 2.9999999999989999",
                     "3 C/X 1 -2 3",
-                    "3 C/X 1 -2 3",
+                    "3 C/X 1.0000000000005 -2.0000000000010001 3",
                     "3 C/Y 1 -2 3",
-                    "3 C/Y 1 -2 3",
+                    "3 C/Y 1.0000000000005 -2.0000000000010001 3",
                     "3 C/Z 1 -2 3",
-                    "3 C/Z 1 -2 3",
+                    "3 C/Z 1.0000000000005 -2.0000000000005 3",
+                    "4 C/X 1 -2 3",
+                    "4 C/Y 1 -2 3",
+                    "4 C/Z 1 -2 3",
+                ],
+                strict=False,
+            ),
+        ),
+    )
+    def test_mcnp_repr_exact(self, surface, answer):
+        desc = surface.mcnp_repr(numeric_format=NumericFormat.exact())
+        assert desc == answer
+
+    @pytest.mark.parametrize(
+        "surface, answer",
+        list(
+            zip(
+                surfs,
+                [
+                    "1 CX     1.000000",
+                    "1 CX     1.000000",
+                    "1 CY     1.000000",
+                    "1 CY     1.000000",
+                    "1 CZ     1.000000",
+                    "1 CZ     1.000000",
+                    "2 C/X     1.000000    -2.000000     3.000000",
+                    "2 C/X     1.000000    -2.000000     3.000000",
+                    "2 C/Y     1.000000    -2.000000     3.000000",
+                    "2 C/Y     1.000000    -2.000000     3.000000",
+                    "2 C/Z     1.000000    -2.000000     3.000000",
+                    "2 C/Z     1.000000    -2.000000     3.000000",
+                    "3 C/X     1.000000    -2.000000     3.000000",
+                    "3 C/X     1.000000    -2.000000     3.000000",
+                    "3 C/Y     1.000000    -2.000000     3.000000",
+                    "3 C/Y     1.000000    -2.000000     3.000000",
+                    "3 C/Z     1.000000    -2.000000     3.000000",
+                    "3 C/Z     1.000000    -2.000000     3.000000",
+                    "4 C/X     1.000000    -2.000000     3.000000",
+                    "4 C/Y     1.000000    -2.000000     3.000000",
+                    "4 C/Z     1.000000    -2.000000     3.000000",
                 ],
                 strict=False,
             ),
@@ -1176,10 +1217,8 @@ class TestCylinder:
     )
     def test_mcnp_repr(self, surface, answer):
         desc = surface.mcnp_repr()
-        if "\n" in desc:
-            assert desc.split() == answer.split()
-        else:
-            assert desc == answer
+        assert desc == answer
+        assert surface.mcnp_repr(pretty=True) == answer
 
 
 class TestCone:
@@ -1447,6 +1486,7 @@ class TestCone:
         surf = Cone(apex, axis, t2, sheet, **options)
         surf_un = pass_through_pickle(surf)
         self.assert_cone(surf, surf_un)
+        assert surf == surf_un
 
     surfs: Final = [
         create_surface("KX", 4, 0.25, name=1),  # 0
@@ -2545,11 +2585,8 @@ class TestCone:
             ),
         ),
     )
-    def test_mcnp_pretty_repr(self, surface, answer):
-        s = surface.round()
-        desc = s.mcnp_repr(pretty=True)
-        assert desc == answer
-        desc = s.mcnp_repr(pretty=False)
+    def test_mcnp_rounded_repr_exact(self, surface, answer):
+        desc = surface.round().mcnp_repr(numeric_format=NumericFormat.exact())
         assert desc == answer
 
     @pytest.mark.parametrize(
@@ -2559,17 +2596,17 @@ class TestCone:
                 surfs,
                 [
                     "1 KX 4 0.25",
-                    "1 KX 4 0.25",
+                    "1 KX 3.9999999999989999 0.25000000000009998",
                     "1 KY 4 0.25",
-                    "1 KY 4 0.25",
+                    "1 KY 3.9999999999989999 0.25000000000009998",
                     "1 KZ 4 0.25",
-                    "1 KZ 4 0.25",
+                    "1 KZ 3.9999999999989999 0.25000000000009998",
                     "2 K/X 3 2 -4 0.25",
-                    "2 K/X 3 2 -4 0.25",
+                    "2 K/X 2.9999999999989999 2.0000000000010001 -3.9999999999989999 0.2499999999999",
                     "2 K/Y 3 2 -4 0.25",
-                    "2 K/Y 3 2 -4 0.25",
+                    "2 K/Y 2.9999999999989999 2.0000000000010001 -3.9999999999989999 0.2499999999999",
                     "2 K/Z 3 2 -4 0.25",
-                    "2 K/Z 3 2 -4 0.25",
+                    "2 K/Z 2.9999999999989999 2.0000000000010001 -3.9999999999989999 0.2499999999999",
                     "3 K/X 3 2 -4 0.25",
                     "3 K/Y 3 2 -4 0.25",
                     "3 K/Z 3 2 -4 0.25",
@@ -2577,11 +2614,11 @@ class TestCone:
                     "4 K/Y 3 2 -4 0.25",
                     "4 K/Z 3 2 -4 0.25",
                     "5 K/X 3 2 -4 0.25 1",
-                    "5 K/X 3 2 -4 0.25 1",
+                    "5 K/X 2.9999999999989999 2.0000000000010001 -3.9999999999989999 0.2499999999999 1",
                     "5 K/Y 3 2 -4 0.25 1",
-                    "5 K/Y 3 2 -4 0.25 1",
+                    "5 K/Y 2.9999999999989999 2.0000000000010001 -3.9999999999989999 0.2499999999999 1",
                     "5 K/Z 3 2 -4 0.25 1",
-                    "5 K/Z 3 2 -4 0.25 1",
+                    "5 K/Z 2.9999999999989999 2.0000000000010001 -3.9999999999989999 0.2499999999999 1",
                     "6 K/X 3 2 -4 0.25 1",
                     "6 K/Y 3 2 -4 0.25 1",
                     "6 K/Z 3 2 -4 0.25 1",
@@ -2593,9 +2630,55 @@ class TestCone:
             ),
         ),
     )
+    def test_mcnp_repr_exact(self, surface, answer):
+        desc = surface.mcnp_repr(numeric_format=NumericFormat.exact())
+        assert_mcnp_repr(desc, answer)
+
+    @pytest.mark.parametrize(
+        "surface, answer",
+        list(
+            zip(
+                surfs,
+                [
+                    "1 KX  4.000000e+00  2.500000e-01",
+                    "1 KX  4.000000e+00  2.500000e-01",
+                    "1 KY  4.000000e+00  2.500000e-01",
+                    "1 KY  4.000000e+00  2.500000e-01",
+                    "1 KZ  4.000000e+00  2.500000e-01",
+                    "1 KZ  4.000000e+00  2.500000e-01",
+                    "2 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "2 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "2 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "2 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "2 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "2 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "3 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "3 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "3 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "4 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "4 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "4 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01",
+                    "5 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "5 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "5 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "5 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "5 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "5 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "6 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "6 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "6 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 1",
+                    "7 K/X  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 -1",
+                    "7 K/Y  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 -1",
+                    "7 K/Z  3.000000e+00  2.000000e+00 -4.000000e+00  2.500000e-01 -1",
+                ],
+                strict=False,
+            ),
+        ),
+    )
     def test_mcnp_repr(self, surface, answer):
         desc = surface.mcnp_repr()
         assert_mcnp_repr(desc, answer)
+        assert_mcnp_repr(surface.mcnp_repr(pretty=True), answer)
 
 
 class TestTorus:
@@ -2742,6 +2825,7 @@ class TestTorus:
         surf = Torus(point, axis, radius, a, b, **options)
         surf_un = pass_through_pickle(surf)
         self.assert_torus(surf, surf_un)
+        assert surf == surf_un
 
     surfs: Final = [
         Torus([1, 2, 3], [1, 0, 0], 4, 2, 1, name=1),
@@ -2825,9 +2909,9 @@ class TestTorus:
             ),
         ),
     )
-    def test_mcnp_round_repr(self, surface, answer):
-        desc = surface.round().mcnp_repr(pretty=True)
-        assert desc == answer
+    def test_mcnp_rounded_repr_exact(self, surface, answer):
+        desc = surface.round().mcnp_repr(numeric_format=NumericFormat.exact())
+        assert_mcnp_repr(desc, answer)
 
     @pytest.mark.parametrize(
         "surface, answer",
@@ -2836,14 +2920,74 @@ class TestTorus:
                 surfs,
                 [
                     "1 TX 1 2 3 4 2 1",
+                    (
+                        "1 TX 0.99999999999989997 2.0000000000010001 2.9999999999989999 "
+                        "3.9999999999989999 2.0000000000000999 0.99999999999949996"
+                    ),
                     "1 TX 1 2 3 4 2 1",
-                    "1 TX 1 2 3 4 2 1",
                     "2 TY 1 2 3 4 2 1",
-                    "2 TY 1 2 3 4 2 1",
+                    (
+                        "2 TY 0.99999999999989997 2.0000000000010001 2.9999999999989999 "
+                        "3.9999999999989999 2.0000000000000999 0.99999999999949996"
+                    ),
                     "2 TY 1 2 3 4 2 1",
                     "3 TZ 1 2 3 4 2 1",
+                    (
+                        "3 TZ 0.99999999999989997 2.0000000000010001 2.9999999999989999 "
+                        "3.9999999999989999 2.0000000000000999 0.99999999999949996"
+                    ),
                     "3 TZ 1 2 3 4 2 1",
-                    "3 TZ 1 2 3 4 2 1",
+                ],
+                strict=False,
+            ),
+        ),
+    )
+    def test_mcnp_repr_exact(self, surface, answer):
+        desc = surface.mcnp_repr(numeric_format=NumericFormat.exact())
+        assert_mcnp_repr(desc, answer)
+
+    @pytest.mark.parametrize(
+        "surface, answer",
+        list(
+            zip(
+                surfs,
+                [
+                    (
+                        "1 TX  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "1 TX  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "1 TX  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "2 TY  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "2 TY  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "2 TY  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "3 TZ  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "3 TZ  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
+                    (
+                        "3 TZ  1.0000000e+00  2.0000000e+00  3.0000000e+00 "
+                        " 4.0000000e+00  2.0000000e+00  1.0000000e+00"
+                    ),
                 ],
                 strict=False,
             ),
@@ -2851,10 +2995,8 @@ class TestTorus:
     )
     def test_mcnp_repr(self, surface, answer):
         desc = surface.mcnp_repr()
-        if "\n" in desc:
-            assert desc.split() == answer.split()
-        else:
-            assert desc == answer
+        assert_mcnp_repr(desc, answer)
+        assert_mcnp_repr(surface.mcnp_repr(pretty=True), answer)
 
 
 class TestGQuadratic:
@@ -3017,19 +3159,99 @@ class TestGQuadratic:
                     "1 GQ 1 1 1 0 0 0 -2 -2 -2 3",
                     "1 GQ 1 1 1 0 0 0 -2 -2 -2 3",
                     "1 GQ -1 -1 -1 0 0 0 2 2 2 -3",
-                    "2 GQ 1 2 3 0.5 0.8 0.6 1 2 3 -4",
-                    "2 GQ -1 -2 -3 -0.5 -0.8 -0.6 -1 -2 -3 4",
-                    "2 GQ 1 2 3 0.5 0.8 0.6 1 2 3 -4",
+                    "2 GQ 1 2 3 0.5 0.80000000000000004 0.59999999999999998 1 2 3 -4",
+                    "2 GQ -1 -2 -3 -0.5 -0.80000000000000004 -0.59999999999999998 -1 -2 -3 4",
+                    "2 GQ 1 2 3 0.5 0.80000000000000004 0.59999999999999998 1 2 3 -4",
                 ],
                 strict=False,
             ),
         ),
     )
-    def test_mcnp_pretty_repr(self, surface, answer):
-        desc = surface.mcnp_repr(pretty=True)
-        assert desc == answer
-        desc = surface.round().mcnp_repr(pretty=False)
-        assert desc == answer
+    def test_mcnp_rounded_repr_exact(self, surface, answer):
+        desc = surface.round().mcnp_repr(numeric_format=NumericFormat.exact())
+        assert_mcnp_repr(desc, answer)
+
+    @pytest.mark.parametrize(
+        "surface, answer",
+        list(
+            zip(
+                surfs,
+                [
+                    "1 GQ 1 1 1 0 0 0 -2 -2 -2 3",
+                    (
+                        "1 GQ 1.0000000000000999 1.0000000000000999 1.0000000000000999 "
+                        "2.0000000000000001e-13 2.0000000000000001e-13 2.0000000000000001e-13 "
+                        "-1.9999999999999001 -1.9999999999999001 -1.9999999999999001 "
+                        "2.9999999999999001"
+                    ),
+                    "1 GQ -1 -1 -1 0 0 0 2 2 2 -3",
+                    "2 GQ 1 2 3 0.5 0.80000000000000004 0.59999999999999998 1 2 3 -4",
+                    "2 GQ -1 -2 -3 -0.5 -0.80000000000000004 -0.59999999999999998 -1 -2 -3 4",
+                    (
+                        "2 GQ 0.99999999999989997 1.9999999999999001 2.9999999999999001 "
+                        "0.49999999999979999 0.79999999999980009 0.59999999999980003 "
+                        "1.0000000000005 2.0000000000005 3.0000000000005 -3.9999999999979998"
+                    ),
+                ],
+                strict=False,
+            ),
+        ),
+    )
+    def test_mcnp_repr_exact(self, surface, answer):
+        desc = surface.mcnp_repr(numeric_format=NumericFormat.exact())
+        assert_mcnp_repr(desc, answer)
+
+    @pytest.mark.parametrize(
+        "surface, answer",
+        list(
+            zip(
+                surfs,
+                [
+                    (
+                        "1 GQ  1.000000000000000  1.000000000000000  1.000000000000000 "
+                        " 0.000000000000000  0.000000000000000  0.000000000000000 "
+                        "-2.000000000000000 -2.000000000000000 -2.000000000000000 "
+                        " 3.000000000000000"
+                    ),
+                    (
+                        "1 GQ  1.000000000000100  1.000000000000100  1.000000000000100 "
+                        " 0.000000000000200  0.000000000000200  0.000000000000200 "
+                        "-1.999999999999900 -1.999999999999900 -1.999999999999900 "
+                        " 2.999999999999900"
+                    ),
+                    (
+                        "1 GQ -1.000000000000000 -1.000000000000000 -1.000000000000000 "
+                        " 0.000000000000000  0.000000000000000  0.000000000000000 "
+                        " 2.000000000000000  2.000000000000000  2.000000000000000 "
+                        "-3.000000000000000"
+                    ),
+                    (
+                        "2 GQ  1.000000000000000  2.000000000000000  3.000000000000000 "
+                        " 0.500000000000000  0.800000000000000  0.600000000000000 "
+                        " 1.000000000000000  2.000000000000000  3.000000000000000 "
+                        "-4.000000000000000"
+                    ),
+                    (
+                        "2 GQ -1.000000000000000 -2.000000000000000 -3.000000000000000 "
+                        "-0.500000000000000 -0.800000000000000 -0.600000000000000 "
+                        "-1.000000000000000 -2.000000000000000 -3.000000000000000 "
+                        " 4.000000000000000"
+                    ),
+                    (
+                        "2 GQ  0.999999999999900  1.999999999999900  2.999999999999900 "
+                        " 0.499999999999800  0.799999999999800  0.599999999999800 "
+                        " 1.000000000000500  2.000000000000500  3.000000000000500 "
+                        "-3.999999999998000"
+                    ),
+                ],
+                strict=False,
+            ),
+        ),
+    )
+    def test_mcnp_repr(self, surface, answer):
+        desc = surface.mcnp_repr()
+        assert_mcnp_repr(desc, answer)
+        assert_mcnp_repr(surface.mcnp_repr(pretty=True), answer)
 
 
 class TestBOX:
@@ -3883,33 +4105,146 @@ def test_surface_eq_mismatches():
     assert (torus == create_surface("TX", 0, 0, 1, 2, 1, 0.5)) is False
 
 
+@pytest.mark.parametrize(
+    "surface, exact, rounded",
+    [
+        (
+            Sphere([5.0 + 1.0e-12, 2, 3], 5.0 + 1.0e-12, name=1),
+            "1 S 5.0000000000010001 2 3 5.0000000000010001",
+            "1 S 5 2 3 5",
+        ),
+        (
+            Cylinder([1, 5.0 + 1.0e-12, 3], [1, 0, 0], 5.0 + 1.0e-12, name=1),
+            "1 C/X 5.0000000000010001 3 5.0000000000010001",
+            "1 C/X 5 3 5",
+        ),
+        (
+            Cone([5.0 + 1.0e-12, 2, 3], [1, 0, 0], 5.0 + 1.0e-12, name=1),
+            "1 K/X 5.0000000000010001 2 3 5.0000000000010001",
+            "1 K/X 5 2 3 5",
+        ),
+        (
+            GQuadratic(
+                np.diag([5.0 + 1.0e-12, 1, 1]),
+                [5.0 + 1.0e-12, 0, 0],
+                -(5.0 + 1.0e-12),
+                name=1,
+            ),
+            "1 GQ 5.0000000000010001 1 1 0 0 0 5.0000000000010001 0 0 -5.0000000000010001",
+            "1 GQ 5 1 1 0 0 0 5 0 0 -5",
+        ),
+        (
+            Torus(
+                [5.0 + 1.0e-12, 2, 3],
+                [1, 0, 0],
+                5.0 + 1.0e-12,
+                5.0 + 1.0e-12,
+                5.0 + 1.0e-12,
+                name=1,
+            ),
+            "1 TX 5.0000000000010001 2 3 5.0000000000010001 5.0000000000010001 5.0000000000010001",
+            "1 TX 5 2 3 5 5 5",
+        ),
+    ],
+    ids=["sphere", "cylinder", "cone", "gquadratic", "torus"],
+)
+def test_surface_parameters_are_rounded_only_on_request(surface, exact, rounded):
+    assert_mcnp_repr(surface.mcnp_repr(numeric_format=NumericFormat.exact()), exact)
+    assert_mcnp_repr(surface.round().mcnp_repr(numeric_format=NumericFormat.exact()), rounded)
+
+
+@pytest.mark.parametrize(
+    "surface, answer",
+    [
+        (
+            Sphere([1, 2, -0.0], 4, name=1),
+            "1 S  1.0000000e+00  2.0000000e+00  0.0000000e+00  4.0000000e+00",
+        ),
+        (
+            Cylinder([1, -0.0, 3], [1, 0, 0], 2, name=1),
+            "1 C/X     0.000000     3.000000     2.000000",
+        ),
+        (
+            Cone([-0.0, 0, 0], [1, 0, 0], 0.25, name=1),
+            "1 KX  0.000000e+00  2.500000e-01",
+        ),
+        (
+            GQuadratic(np.diag([1, 1, 1]), [-0.0, -0.0, -0.0], -1, name=1),
+            (
+                "1 GQ  1.000000000000000  1.000000000000000  1.000000000000000 "
+                " 0.000000000000000  0.000000000000000  0.000000000000000 "
+                " 0.000000000000000  0.000000000000000  0.000000000000000 "
+                "-1.000000000000000"
+            ),
+        ),
+        (
+            Torus([-0.0, 0, 0], [1, 0, 0], 2, 1, 0.5, name=1),
+            (
+                "1 TX  0.0000000e+00  0.0000000e+00  0.0000000e+00 "
+                " 2.0000000e+00  1.0000000e+00  5.0000000e-01"
+            ),
+        ),
+    ],
+    ids=["sphere", "cylinder", "cone", "gquadratic", "torus"],
+)
+def test_surface_mcnp_repr_normalizes_negative_zero(surface, answer):
+    assert_mcnp_repr(surface.mcnp_repr(), answer)
+
+
 def test_cylinder_with_tilted_axis_mcnp_repr():
     #  Non-axis-aligned cylinder is represented as a generic quadratic surface
     surface = Cylinder([1, 2, 3], [0.3, 0.4, 0.5], 2.0)
-    assert surface.mcnp_repr() == "None GQ 0.82 0.68 0.5 -0.48 -0.8 -0.6 1.12 0.16 -0.8 -3.52"
+    assert_mcnp_repr(
+        surface.mcnp_repr(),
+        "None GQ  0.820000000000000  0.680000000000000  0.500000000000000 "
+        "-0.480000000000000 -0.800000000000000 -0.600000000000000 "
+        " 1.120000000000000  0.160000000000001 -0.800000000000000 "
+        "-3.520000000000000",
+    )
 
 
 def test_cone_with_tilted_axis_mcnp_repr():
     #  Non-axis-aligned cone is represented as a generic quadratic surface
     surface = Cone([1, 2, 3], [0.3, 0.4, 0.5], 0.25)
-    assert surface.mcnp_repr() == "None GQ 0.775 0.6 0.375 -0.6 -1 -0.75 1.9 1.2 0.5 -2.9"
+    assert_mcnp_repr(
+        surface.mcnp_repr(),
+        "None GQ  0.775000000000000  0.600000000000000  0.375000000000000 "
+        "-0.600000000000000 -1.000000000000000 -0.750000000000000 "
+        " 1.899999999999999  1.199999999999999  0.499999999999999 "
+        "-2.899999999999997",
+    )
 
 
 @pytest.mark.parametrize(
     "axis, answer",
     [
-        ([0, 1, 0], "None TY 0 0 0 2 1 0.5"),
-        ([0, 0, 1], "None TZ 0 0 0 2 1 0.5"),
+        (
+            [0, 1, 0],
+            (
+                "None TY  0.0000000e+00  0.0000000e+00  0.0000000e+00 "
+                " 2.0000000e+00  1.0000000e+00  5.0000000e-01"
+            ),
+        ),
+        (
+            [0, 0, 1],
+            (
+                "None TZ  0.0000000e+00  0.0000000e+00  0.0000000e+00 "
+                " 2.0000000e+00  1.0000000e+00  5.0000000e-01"
+            ),
+        ),
         (
             [0.3, 0.4, 0.5],
-            "None  0 0 0 2 1 0.5",
+            (
+                "None  0.0000000e+00  0.0000000e+00  0.0000000e+00 "
+                " 2.0000000e+00  1.0000000e+00  5.0000000e-01"
+            ),
         ),  # non-axis-aligned: no dedicated kind token is emitted
     ],
     ids=["ty", "tz", "tilted"],
 )
 def test_torus_mcnp_repr_yz(axis, answer):
     surface = Torus([0, 0, 0], axis, 2.0, 1.0, 0.5)
-    assert surface.mcnp_repr() == answer
+    assert_mcnp_repr(surface.mcnp_repr(), answer)
 
 
 def test_create_surface_unknown_kind_without_axis():
@@ -3927,8 +4262,11 @@ def test_create_surface_error_points_on_different_sheets():
     "params, answer",
     [
         ((1.0, 1.0, 1.0, 2.0), "None PZ  1.0000000e+00"),  # points with the same height -> plane
-        ((1.0, 2.0, 3.0, 2.0), "None CZ 2"),  # points with the same radius -> cylinder
-        ((1.0, 2.0, 3.0, 4.0), "None KZ -1 1 1"),  # points on the same cone sheet
+        ((1.0, 2.0, 3.0, 2.0), "None CZ     2.000000"),  # points with the same radius -> cylinder
+        (
+            (1.0, 2.0, 3.0, 4.0),
+            "None KZ -1.000000e+00  1.000000e+00 1",
+        ),  # points on the same cone sheet
     ],
     ids=["plane", "cylinder", "cone"],
 )

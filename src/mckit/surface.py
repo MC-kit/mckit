@@ -471,11 +471,28 @@ class Surface(Card, MaybeClose):
         )
 
 
-def _format_plane_number(value: float, spec: str) -> str:
-    """Format a plane parameter, normalizing negative zero."""
+def _format_number(value: float, spec: str) -> str:
+    """Format a surface parameter, normalizing negative zero."""
     if value == 0.0:
         value = 0.0
     return format(value, spec)
+
+
+def _is_zero(value: float) -> bool:
+    """Return whether *value* is zero within ``FLOAT_TOLERANCE``."""
+    return abs(value) < constants.FLOAT_TOLERANCE
+
+
+def _axis_direction(axis: np.ndarray) -> str | None:
+    """Return ``"X"``, ``"Y"`` or ``"Z"`` if *axis* is parallel to a coordinate axis.
+
+    The comparison uses ``FLOAT_TOLERANCE`` so that tiny numerical noise in a
+    normalized direction still selects the specialized MCNP surface form.
+    """
+    for label, unit in (("X", EX), ("Y", EY), ("Z", EZ)):
+        if np.linalg.norm(axis - unit) <= constants.FLOAT_TOLERANCE:
+            return label
+    return None
 
 
 def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
@@ -949,10 +966,10 @@ class Plane(Surface, _Plane):
             words.append("P")
             for v in _v:
                 words.append(" ")
-                words.append(_format_plane_number(float(v), fmt.P_abc))
+                words.append(_format_number(float(v), fmt.P_abc))
             spec = fmt.P_d
         words.append(" ")
-        words.append(_format_plane_number(float(-self._get_k()), spec))
+        words.append(_format_number(float(-self._get_k()), spec))
         return words
 
     def is_close_to(
@@ -1028,7 +1045,7 @@ class Sphere(Surface, _Sphere):
                         system of the sphere being created.
     """
 
-    __slots__ = (*SURFACE_SLOTS, "_center_digits", "_radius_digits")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(self, center: ArrayLike, radius: float, **options: Any) -> None:
         _adopt_transform(options)
@@ -1036,12 +1053,6 @@ class Sphere(Surface, _Sphere):
         if not isinstance(radius, float):
             radius = float(radius)
         Surface.__init__(self, **options)
-        self._center_digits = significant_array(
-            np.array(center), constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._radius_digits = significant_digits(
-            radius, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
         _Sphere.__init__(self, center, radius)
         self._sync_lcs()
 
@@ -1051,14 +1062,20 @@ class Sphere(Surface, _Sphere):
     def __setstate__(self, state):
         c, r, surf_state = state
         name, card_kwargs, transformation, modifier = surf_state
-        self.__init__(
-            c, r, name=name, transformation=transformation, modifier=modifier, **card_kwargs
+        # Restore the parameters as-is to keep exact equality after a pickle
+        # round-trip.
+        Surface.__init__(
+            self,
+            name,
+            transformation=transformation,
+            modifier=modifier,
+            **card_kwargs,
         )
+        _Sphere.__init__(self, c, r)
+        self._sync_lcs()
 
     def copy(self):
         instance = Sphere.__new__(Sphere)
-        instance._center_digits = self._center_digits
-        instance._radius_digits = self._radius_digits
         Surface.__init__(
             instance,
             self._name,
@@ -1130,10 +1147,10 @@ class Sphere(Surface, _Sphere):
         )
 
     def _get_center(self):
-        return round_array(self._center, self._center_digits)
+        return self._center
 
     def _get_radius(self):
-        return round_scalar(self._radius, self._radius_digits)
+        return self._radius
 
     def transform(self, tr):
         if tr is None:
@@ -1149,36 +1166,33 @@ class Sphere(Surface, _Sphere):
         )
 
     def mcnp_words(self, pretty: bool = False, numeric_format: NumericFormat | None = None):
+        fmt = numeric_format or NumericFormat()
         words = Surface.mcnp_words(self)
-        if np.all(self._get_center() == np.array([0.0, 0.0, 0.0])):
+        center = self._get_center()
+        if all(_is_zero(float(c)) for c in center):
             words.append("SO")
-        elif self._get_center()[0] == 0.0 and self._get_center()[1] == 0.0:
+            words.append(" ")
+            words.append(_format_number(float(self._get_radius()), fmt.S_r))
+            return words
+        if _is_zero(float(center[0])) and _is_zero(float(center[1])):
             words.append("SZ")
             words.append(" ")
-            v = self._get_center()[2]
-            p = self._center_digits[2]
-            words.append(pretty_float(v, p))
-        elif self._get_center()[1] == 0.0 and self._get_center()[2] == 0.0:
+            words.append(_format_number(float(center[2]), fmt.S_xyz))
+        elif _is_zero(float(center[1])) and _is_zero(float(center[2])):
             words.append("SX")
             words.append(" ")
-            v = self._get_center()[0]
-            p = self._center_digits[0]
-            words.append(pretty_float(v, p))
-        elif self._get_center()[0] == 0.0 and self._get_center()[2] == 0.0:
+            words.append(_format_number(float(center[0]), fmt.S_xyz))
+        elif _is_zero(float(center[0])) and _is_zero(float(center[2])):
             words.append("SY")
             words.append(" ")
-            v = self._get_center()[1]
-            p = self._center_digits[1]
-            words.append(pretty_float(v, p))
+            words.append(_format_number(float(center[1]), fmt.S_xyz))
         else:
             words.append("S")
-            for v, p in zip(self._center.tolist(), self._center_digits.tolist(), strict=False):
+            for v in center:
                 words.append(" ")
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(v), fmt.S_xyz))
         words.append(" ")
-        v = self._get_radius()
-        p = self._radius_digits
-        words.append(pretty_float(v, p))
+        words.append(_format_number(float(self._get_radius()), fmt.S_r))
         return words
 
 
@@ -1200,7 +1214,7 @@ class Cylinder(Surface, _Cylinder):
                         system of the cylinder being created.
     """
 
-    __slots__ = (*SURFACE_SLOTS, "_axis_digits", "_pt_digits", "_radius_digits")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(
         self,
@@ -1216,25 +1230,13 @@ class Cylinder(Surface, _Cylinder):
         max_dir = np.argmax(np.abs(axis))
         if axis[max_dir] < 0:
             axis *= -1
-        self._axis_digits = significant_array(
-            axis, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
         pt = pt - axis * np.dot(pt, axis)
-        self._pt_digits = significant_array(
-            pt, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._radius_digits = significant_digits(
-            radius, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
         Surface.__init__(self, **options)
         _Cylinder.__init__(self, pt, axis, radius)
         self._sync_lcs()
 
     def copy(self):
         instance = Cylinder.__new__(Cylinder)
-        instance._axis_digits = self._axis_digits
-        instance._pt_digits = self._pt_digits
-        instance._radius_digits = self._radius_digits
         Surface.__init__(
             instance,
             self._name,
@@ -1286,13 +1288,13 @@ class Cylinder(Surface, _Cylinder):
         )
 
     def _get_pt(self):
-        return round_array(self._pt, self._pt_digits)
+        return self._pt
 
     def _get_axis(self):
-        return round_array(self._axis, self._axis_digits)
+        return self._axis
 
     def _get_radius(self):
-        return round_scalar(self._radius, self._radius_digits)
+        return self._radius
 
     def transform(self, tr):
         if tr is None:
@@ -1309,48 +1311,41 @@ class Cylinder(Surface, _Cylinder):
         )
 
     def mcnp_words(self, pretty: bool = False, numeric_format: NumericFormat | None = None):
+        fmt = numeric_format or NumericFormat()
         words = Surface.mcnp_words(self)
-        if np.all(self._get_axis() == np.array([1.0, 0.0, 0.0])):
-            if self._get_pt()[1] == 0.0 and self._get_pt()[2] == 0.0:
+        pt = self._get_pt()
+        axis = self._get_axis()
+        radius = _format_number(float(self._get_radius()), fmt.C_r)
+        axis_dir = _axis_direction(axis)
+        if axis_dir == "X":
+            if _is_zero(float(pt[1])) and _is_zero(float(pt[2])):
                 words.append("CX")
             else:
                 words.append("C/X")
                 words.append(" ")
-                v = self._get_pt()[1]
-                p = self._pt_digits[1]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(pt[1]), fmt.C_xyz))
                 words.append(" ")
-                v = self._get_pt()[2]
-                p = self._pt_digits[2]
-                words.append(pretty_float(v, p))
-        elif np.all(self._get_axis() == np.array([0.0, 1.0, 0.0])):
-            if self._get_pt()[0] == 0.0 and self._get_pt()[2] == 0.0:
+                words.append(_format_number(float(pt[2]), fmt.C_xyz))
+        elif axis_dir == "Y":
+            if _is_zero(float(pt[0])) and _is_zero(float(pt[2])):
                 words.append("CY")
             else:
                 words.append("C/Y")
                 words.append(" ")
-                v = self._get_pt()[0]
-                p = self._pt_digits[0]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(pt[0]), fmt.C_xyz))
                 words.append(" ")
-                v = self._get_pt()[2]
-                p = self._pt_digits[2]
-                words.append(pretty_float(v, p))
-        elif np.all(self._get_axis() == np.array([0.0, 0.0, 1.0])):
-            if self._get_pt()[0] == 0.0 and self._get_pt()[1] == 0.0:
+                words.append(_format_number(float(pt[2]), fmt.C_xyz))
+        elif axis_dir == "Z":
+            if _is_zero(float(pt[0])) and _is_zero(float(pt[1])):
                 words.append("CZ")
             else:
                 words.append("C/Z")
                 words.append(" ")
-                v = self._get_pt()[0]
-                p = self._pt_digits[0]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(pt[0]), fmt.C_xyz))
                 words.append(" ")
-                v = self._get_pt()[1]
-                p = self._pt_digits[1]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(pt[1]), fmt.C_xyz))
         else:
-            nx, ny, nz = self._axis
+            nx, ny, nz = axis
             m = np.array(
                 [
                     [1 - nx**2, -nx * ny, -nx * nz],
@@ -1370,11 +1365,9 @@ class Cylinder(Surface, _Cylinder):
                 modifier=self._modifier,
                 **(self._extra or {}),
                 **self._card_options(),
-            ).mcnp_repr()
+            ).mcnp_repr(numeric_format=numeric_format)
         words.append(" ")
-        v = self._get_radius()
-        p = self._radius_digits
-        words.append(pretty_float(v, p))
+        words.append(radius)
         return words
 
     def round(self):
@@ -1403,15 +1396,17 @@ class Cylinder(Surface, _Cylinder):
     def __setstate__(self, state):
         pt, axis, radius, surf_state = state
         name, card_kwargs, transformation, modifier = surf_state
-        self.__init__(
-            pt,
-            axis,
-            radius,
-            name=name,
+        # Restore the parameters as-is to keep exact equality after a pickle
+        # round-trip.
+        Surface.__init__(
+            self,
+            name,
             transformation=transformation,
             modifier=modifier,
             **card_kwargs,
         )
+        _Cylinder.__init__(self, pt, axis, radius)
+        self._sync_lcs()
 
 
 # noinspection PyProtectedMember,PyUnresolvedReferences,DuplicatedCode,PyTypeChecker
@@ -1434,7 +1429,7 @@ class Cone(Surface, _Cone):
                         system of the cone being created.
     """
 
-    __slots__ = (*SURFACE_SLOTS, "_axis_digits", "_apex_digits", "_t2_digits")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(
         self,
@@ -1452,15 +1447,8 @@ class Cone(Surface, _Cone):
             axis *= -1
             sheet *= -1
         apex = np.asarray(apex, dtype=float)
-        self._axis_digits = significant_array(
-            axis, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._apex_digits = significant_array(
-            apex, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
         Surface.__init__(self, **options)
         _Cone.__init__(self, apex, axis, t2, sheet)
-        self._t2_digits = significant_digits(self._t2, constants.FLOAT_TOLERANCE)
         self._sync_lcs()
 
     def apply_transformation(self) -> Cone:
@@ -1493,9 +1481,6 @@ class Cone(Surface, _Cone):
     def copy(self):
         t2 = self._t2
         instance = Cone.__new__(Cone)
-        instance._axis_digits = self._axis_digits
-        instance._apex_digits = self._apex_digits
-        instance._t2_digits = self._t2_digits
         Surface.__init__(
             instance,
             self._name,
@@ -1517,16 +1502,17 @@ class Cone(Surface, _Cone):
     def __setstate__(self, state):
         apex, axis, t2, sheet, surf_state = state
         name, card_kwargs, transformation, modifier = surf_state
-        self.__init__(
-            apex,
-            axis,
-            t2,
-            sheet,
-            name=name,
+        # Restore the parameters as-is to keep exact equality after a pickle
+        # round-trip.
+        Surface.__init__(
+            self,
+            name,
             transformation=transformation,
             modifier=modifier,
             **card_kwargs,
         )
+        _Cone.__init__(self, apex, axis, t2, sheet)
+        self._sync_lcs()
 
     def __hash__(self):
         result = hash(self._get_t2()) ^ hash(self._sheet)
@@ -1553,13 +1539,13 @@ class Cone(Surface, _Cone):
         return self._get_t2() == other._get_t2() and self._sheet == other._sheet
 
     def _get_axis(self):
-        return round_array(self._axis, self._axis_digits)
+        return self._axis
 
     def _get_apex(self):
-        return round_array(self._apex, self._apex_digits)
+        return self._apex
 
     def _get_t2(self):
-        return round_scalar(self._t2, self._t2_digits)
+        return self._t2
 
     def transform(self, tr):
         if tr is None:
@@ -1585,45 +1571,44 @@ class Cone(Surface, _Cone):
     def mcnp_words(
         self, pretty: bool = False, numeric_format: NumericFormat | None = None
     ) -> list[str]:
+        fmt = numeric_format or NumericFormat()
         words = Surface.mcnp_words(self)
-        if np.all(self._get_axis() == np.array([1.0, 0.0, 0.0])):
-            if self._get_apex()[1] == 0.0 and self._get_apex()[2] == 0.0:
+        apex = self._get_apex()
+        axis = self._get_axis()
+        t2 = _format_number(float(self._get_t2()), fmt.K_tan2)
+        axis_dir = _axis_direction(axis)
+        if axis_dir == "X":
+            if _is_zero(float(apex[1])) and _is_zero(float(apex[2])):
                 words.append("KX")
                 words.append(" ")
-                v = self._apex[0]
-                p = self._apex_digits[0]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(apex[0]), fmt.K_xyz))
             else:
                 words.append("K/X")
-                for v, p in zip(self._apex.tolist(), self._apex_digits.tolist(), strict=False):
+                for v in apex:
                     words.append(" ")
-                    words.append(pretty_float(v, p))
-        elif np.all(self._get_axis() == np.array([0.0, 1.0, 0.0])):
-            if self._get_apex()[0] == 0.0 and self._get_apex()[2] == 0.0:
+                    words.append(_format_number(float(v), fmt.K_xyz))
+        elif axis_dir == "Y":
+            if _is_zero(float(apex[0])) and _is_zero(float(apex[2])):
                 words.append("KY")
                 words.append(" ")
-                v = self._apex[1]
-                p = self._apex_digits[1]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(apex[1]), fmt.K_xyz))
             else:
                 words.append("K/Y")
-                for v, p in zip(self._apex.tolist(), self._apex_digits.tolist(), strict=False):
+                for v in apex:
                     words.append(" ")
-                    words.append(pretty_float(v, p))
-        elif np.all(self._get_axis() == np.array([0.0, 0.0, 1.0])):
-            if self._get_apex()[0] == 0.0 and self._get_apex()[1] == 0.0:
+                    words.append(_format_number(float(v), fmt.K_xyz))
+        elif axis_dir == "Z":
+            if _is_zero(float(apex[0])) and _is_zero(float(apex[1])):
                 words.append("KZ")
                 words.append(" ")
-                v = self._apex[2]
-                p = self._apex_digits[2]
-                words.append(pretty_float(v, p))
+                words.append(_format_number(float(apex[2]), fmt.K_xyz))
             else:
                 words.append("K/Z")
-                for v, p in zip(self._apex.tolist(), self._apex_digits.tolist(), strict=False):
+                for v in apex:
                     words.append(" ")
-                    words.append(pretty_float(v, p))
+                    words.append(_format_number(float(v), fmt.K_xyz))
         else:
-            nx, ny, nz = self._axis
+            nx, ny, nz = axis
             a = 1 + self._t2
             m = np.array(
                 [
@@ -1644,11 +1629,9 @@ class Cone(Surface, _Cone):
                 modifier=self._modifier,
                 **(self._extra or {}),
                 **self._card_options(),
-            ).mcnp_words()
+            ).mcnp_words(numeric_format=numeric_format)
         words.append(" ")
-        v = self._t2
-        p = self._t2_digits
-        words.append(pretty_float(v, p))
+        words.append(t2)
         if self._sheet != 0:
             words.append(" ")
             words.append(f"{self._sheet:d}")
@@ -1687,7 +1670,7 @@ class GQuadratic(Surface, _GQuadratic):
                         system of the surface being created.
     """
 
-    __slots__ = (*SURFACE_SLOTS, "_m_digits", "_v_digits", "_k_digits")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(self, m: ArrayLike, v: ArrayLike, k: float, **options):
         m = np.asarray(m, dtype=np.float64)
@@ -1695,24 +1678,12 @@ class GQuadratic(Surface, _GQuadratic):
         _adopt_transform(options)
         eigenvalues = np.linalg.eigvalsh(m)
         factor = 1.0 / np.max(np.abs(eigenvalues))
-        self._m_digits = significant_array(
-            m, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._v_digits = significant_array(
-            v, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._k_digits = significant_digits(
-            k, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
         Surface.__init__(self, **options)
         _GQuadratic.__init__(self, m, v, k, factor)
         self._sync_lcs()
 
     def copy(self) -> GQuadratic:
         instance = GQuadratic.__new__(GQuadratic)
-        instance._m_digits = self._m_digits
-        instance._v_digits = self._v_digits
-        instance._k_digits = self._k_digits
         Surface.__init__(
             instance,
             self._name,
@@ -1745,13 +1716,13 @@ class GQuadratic(Surface, _GQuadratic):
         return self._get_k() == other._get_k()
 
     def _get_m(self) -> np.ndarray:
-        return round_array(self._m, self._m_digits)
+        return self._m
 
     def _get_v(self) -> np.ndarray:
-        return round_array(self._v, self._v_digits)
+        return self._v
 
     def _get_k(self) -> float:
-        return round_scalar(self._k, self._k_digits)
+        return self._k
 
     def __getstate__(self) -> tuple[Any, ...]:
         return self._m, self._v, self._k, Surface.__getstate__(self)
@@ -1759,16 +1730,21 @@ class GQuadratic(Surface, _GQuadratic):
     def __setstate__(self, state) -> None:
         m, v, k, surf_state = state
         name, card_kwargs, transformation, modifier = surf_state
-        GQuadratic.__init__(
+        # Restore the coefficients as-is, recomputing the native scaling factor
+        # from them to keep exact equality after a pickle round-trip.
+        m = np.asarray(m, dtype=np.float64)
+        v = np.asarray(v, dtype=np.float64)
+        eigenvalues = np.linalg.eigvalsh(m)
+        factor = 1.0 / np.max(np.abs(eigenvalues))
+        Surface.__init__(
             self,
-            m,
-            v,
-            k,
-            name=name,
+            name,
             transformation=transformation,
             modifier=modifier,
             **card_kwargs,
         )
+        _GQuadratic.__init__(self, m, v, k, factor)
+        self._sync_lcs()
 
     def transform(self, tr) -> GQuadratic:
         if tr is None:
@@ -1787,6 +1763,7 @@ class GQuadratic(Surface, _GQuadratic):
     def mcnp_words(
         self, pretty: bool = False, numeric_format: NumericFormat | None = None
     ) -> list[str]:
+        fmt = numeric_format or NumericFormat()
         words = Surface.mcnp_words(self)
         words.append("GQ")
         m = self._get_m()
@@ -1796,10 +1773,11 @@ class GQuadratic(Surface, _GQuadratic):
         f = m[0, 2] + m[2, 0]
         g, h, j = self._get_v()
         k = self._get_k()
-        for v in [a, b, c, d, e, f, g, h, j, k]:
+        values = [a, b, c, d, e, f, g, h, j, k]
+        specs = [fmt.GQ_1to6] * 6 + [fmt.GQ_7to9] * 3 + [fmt.GQ_10]
+        for v, spec in zip(values, specs, strict=True):
             words.append(" ")
-            p = significant_digits(v, constants.FLOAT_TOLERANCE, constants.FLOAT_TOLERANCE)
-            words.append(pretty_float(v, p))
+            words.append(_format_number(float(v), spec))
         return words
 
     def apply_transformation(self) -> GQuadratic:
@@ -1857,14 +1835,7 @@ class Torus(Surface, _Torus):
                         system of the torus being created.
     """
 
-    __slots__ = (
-        *SURFACE_SLOTS,
-        "_axis_digits",
-        "_center_digits",
-        "_R_digits",
-        "_a_digits",
-        "_b_digits",
-    )
+    __slots__ = SURFACE_SLOTS
 
     def __init__(
         self, center: ArrayLike, axis: ArrayLike, r: float, a: float, b: float, **options
@@ -1876,26 +1847,12 @@ class Torus(Surface, _Torus):
         max_dir = np.argmax(np.abs(axis))
         if axis[max_dir] < 0:
             axis *= -1
-        self._axis_digits = significant_array(
-            axis, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._center_digits = significant_array(
-            center, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._R_digits = significant_digits(r, constants.FLOAT_TOLERANCE)
-        self._a_digits = significant_digits(a, constants.FLOAT_TOLERANCE)
-        self._b_digits = significant_digits(b, constants.FLOAT_TOLERANCE)
         Surface.__init__(self, **options)
         _Torus.__init__(self, center, axis, r, a, b)
         self._sync_lcs()
 
     def copy(self):
         instance = Torus.__new__(Torus)
-        instance._axis_digits = self._axis_digits
-        instance._center_digits = self._center_digits
-        instance._R_digits = self._R_digits
-        instance._a_digits = self._a_digits
-        instance._b_digits = self._b_digits
         Surface.__init__(
             instance,
             self._name,
@@ -1932,19 +1889,19 @@ class Torus(Surface, _Torus):
         )
 
     def _get_axis(self):
-        return round_array(self._axis, self._axis_digits)
+        return self._axis
 
     def _get_center(self):
-        return round_array(self._center, self._center_digits)
+        return self._center
 
     def _get_r(self):
-        return round_scalar(self._R, self._R_digits)
+        return self._R
 
     def _get_a(self):
-        return round_scalar(self._a, self._a_digits)
+        return self._a
 
     def _get_b(self):
-        return round_scalar(self._b, self._b_digits)
+        return self._b
 
     def __getstate__(self):
         return self._center, self._axis, self._R, self._a, self._b, Surface.__getstate__(self)
@@ -1952,17 +1909,17 @@ class Torus(Surface, _Torus):
     def __setstate__(self, state):
         center, axis, R, a, b, surf_state = state
         name, card_kwargs, transformation, modifier = surf_state
-        self.__init__(
-            center,
-            axis,
-            R,
-            a,
-            b,
-            name=name,
+        # Restore the parameters as-is to keep exact equality after a pickle
+        # round-trip.
+        Surface.__init__(
+            self,
+            name,
             transformation=transformation,
             modifier=modifier,
             **card_kwargs,
         )
+        _Torus.__init__(self, center, axis, R, a, b)
+        self._sync_lcs()
 
     def transform(self, tr: Transformation) -> Torus:
         if tr is None:
@@ -1983,19 +1940,22 @@ class Torus(Surface, _Torus):
     def mcnp_words(
         self, pretty: bool = False, numeric_format: NumericFormat | None = None
     ) -> list[str]:
+        fmt = numeric_format or NumericFormat()
         words = Surface.mcnp_words(self)
-        if np.all(self._get_axis() == np.array([1.0, 0.0, 0.0])):
+        axis_dir = _axis_direction(self._get_axis())
+        if axis_dir == "X":
             words.append("TX")
-        elif np.all(self._get_axis() == np.array([0.0, 1.0, 0.0])):
+        elif axis_dir == "Y":
             words.append("TY")
-        elif np.all(self._get_axis() == np.array([0.0, 0.0, 1.0])):
+        elif axis_dir == "Z":
             words.append("TZ")
         x, y, z = self._get_center()
-        values = [x, y, z, self._get_r(), self._get_a(), self._get_b()]
-        digits = [*self._center_digits, self._R_digits, self._a_digits, self._b_digits]
-        for v, p in zip(values, digits, strict=False):
+        for v in (x, y, z):
             words.append(" ")
-            words.append(pretty_float(v, p))
+            words.append(_format_number(float(v), fmt.T_xyz))
+        for v in (self._get_r(), self._get_a(), self._get_b()):
+            words.append(" ")
+            words.append(_format_number(float(v), fmt.T_r))
         return words
 
     def round(self) -> Surface:
