@@ -22,6 +22,7 @@ from click import progressbar
 from .body import Body, Filler, Shape
 from .box import GLOBAL_BOX, Box
 from .material import Composition, Material
+from .numeric_format import NumericFormat
 from .surface import Plane, Surface
 from .transformation import Transformation
 
@@ -800,6 +801,8 @@ class Universe:
         filename: str | Path,
         encoding: str = "utf8",
         check_clashes: bool = True,
+        *,
+        numeric_format: NumericFormat | None = None,
     ):
         """Saves the universe into file, preserving the model order.
 
@@ -807,6 +810,12 @@ class Universe:
         order of their first use, and transformations follow the order of their
         first reference. Use :meth:`save_sorted` to write cards sorted by name
         instead.
+
+        Parameters
+        ----------
+        numeric_format
+            Numeric format specifications for the cards.  Defaults to the
+            GEOUNED-compatible format.
         """
         self._prepare_save(check_clashes)
 
@@ -852,14 +861,14 @@ class Universe:
 
         cards: list[str] = [self.verbose_name]
         # TODO @dvp: output comment here prepending each line with "c ", if not present already
-        cards.extend(x.mcnp_repr() for x in cells)
+        cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in cells)
         cards.append("")
-        cards.extend(x.mcnp_repr() for x in surfaces)
+        cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in surfaces)
         cards.append("")
         if transformations:
-            cards.extend(x.mcnp_repr() for x in transformations)
+            cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in transformations)
         if materials:
-            cards.extend(x.mcnp_repr() for x in materials)
+            cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in materials)
         cards.append("")
         self._write_cards(filename, encoding, cards)
 
@@ -868,6 +877,8 @@ class Universe:
         filename: str | Path,
         encoding: str = "utf8",
         check_clashes: bool = True,
+        *,
+        numeric_format: NumericFormat | None = None,
     ):
         """Saves the universe into file with all cards sorted by name."""
         self._prepare_save(check_clashes)
@@ -889,14 +900,14 @@ class Universe:
             materials.extend(sorted(u.get_compositions(True), key=_key))
         cards: list[str] = [self.verbose_name]
         # TODO @dvp: output comment here prepending each line with "c ", if not present already
-        cards.extend(x.mcnp_repr() for x in cells)
+        cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in cells)
         cards.append("")
-        cards.extend(x.mcnp_repr() for x in surfaces)
+        cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in surfaces)
         cards.append("")
         if transformations:
-            cards.extend(x.mcnp_repr() for x in transformations)
+            cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in transformations)
         if materials:
-            cards.extend(x.mcnp_repr() for x in materials)
+            cards.extend(x.mcnp_repr(numeric_format=numeric_format) for x in materials)
         cards.append("")
         self._write_cards(filename, encoding, cards)
 

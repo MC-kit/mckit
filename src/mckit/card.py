@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from mckit.utils.named import Name
 
+from .numeric_format import NumericFormat
 from .printer import print_card
 from .utils import match_comment
 
@@ -137,21 +138,26 @@ class Card:
         self.drop_original()
         return self
 
-    def mcnp_words(self, pretty=False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         """Gets a list of card words."""
         raise NotImplementedError
 
-    def mcnp_repr(self, pretty: bool = False) -> str:
+    def mcnp_repr(self, pretty: bool = False, numeric_format: NumericFormat | None = None) -> str:
         """Get string representation of the card.
 
         Parameters
         ----------
         pretty
             print float number in human-readable format
+        numeric_format
+            numeric format specifications for the card parameters.  Cards which
+            are not migrated to numeric formats yet ignore it.
         """
         # TODO @dvp: try to use original texts, if available - this will preserve comments
-        # TODO @dvp: remove `pretty`, instead use formats for numbers from geouned, to avoid precision loss
-        return print_card(self.mcnp_words(pretty))
+        # TODO @dvp: remove `pretty`, once all cards use formats for numbers from geouned
+        return print_card(self.mcnp_words(pretty, numeric_format=numeric_format))
 
     def drop_original(self) -> None:
         """Drop original text, if any.

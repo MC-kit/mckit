@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from mckit.numeric_format import NumericFormat
 from mckit.parser.mcnp_input_parser import (
     MissedCellsError,
     ParseResult,
@@ -341,7 +342,9 @@ def test_complementary_cell_reference_resolved_in_second_pass(data, cd_tmpdir) -
     result = from_file(inp)
     assert [c.name() for c in result.cells] == [1, 2, 3, 4]
     out = Path("complementary-cell-saved.mcnp")
-    result.universe.save(out)
+    # Geometry-preservation check needs lossless output; GEOUNED formatting is
+    # covered separately by the format tests.
+    result.universe.save(out, numeric_format=NumericFormat.exact())
     # save() normalizes the text (drops the title and comments, adds U=0,
     # expands # references), so compare the models semantically.
     result2 = from_file(out)

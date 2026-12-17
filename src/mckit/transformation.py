@@ -11,6 +11,7 @@ from mckit.geometry import ORIGIN
 from mckit.geometry import Transformation as _GeometryTransformation
 
 from .card import CARD_SLOTS, Card
+from .numeric_format import NumericFormat
 from .utils import compute_hash
 from .utils.tolerance import DEFAULT_TOLERANCE_ESTIMATOR, EstimatorType, MaybeClose
 
@@ -118,7 +119,9 @@ class Transformation(Card, MaybeClose):
         if translation.shape != (3,):
             raise ValueError(f"Translation #{self.name()}: wrong length of translation vector.")
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         """Prepare words to output this Transformation with MCNP label."""
         name = self.name()
         if name is None:

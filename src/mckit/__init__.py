@@ -9,6 +9,7 @@ from mckit.body import Body, Shape
 from mckit.box import GLOBAL_BOX, Box
 from mckit.fmesh import FMesh
 from mckit.material import AVOGADRO, Composition, Element, Material
+from mckit.numeric_format import NumericFormat
 from mckit.parser import ParseResult, from_file, from_stream, from_text, read_meshtal
 from mckit.parser.mctal_parser import read_mctal
 from mckit.surface import Cone, Cylinder, GQuadratic, Plane, Sphere, Torus, create_surface
@@ -37,6 +38,7 @@ __all__: list[str] = [
     "FMesh",
     "GQuadratic",
     "Material",
+    "NumericFormat",
     "ParseResult",
     "Plane",
     "Shape",

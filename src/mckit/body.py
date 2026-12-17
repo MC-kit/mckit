@@ -886,7 +886,7 @@ class Body(Card):
 
     # TODO @dvp: the method is used for printing, we'd better introduce virtual method print(self, out: TextIO)?
     #            in that case we could just return original text if available
-    def mcnp_words(self, pretty=False) -> list[str]:
+    def mcnp_words(self, pretty=False, numeric_format=None) -> list[str]:
         words = [str(self.name()), " "]
         if self._mat is not None:
             words.append(str(self._mat.composition.name()))

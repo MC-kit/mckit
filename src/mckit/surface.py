@@ -25,6 +25,7 @@ from mckit.geometry import Torus as _Torus
 
 from . import constants
 from .card import CARD_SLOTS, Card
+from .numeric_format import NumericFormat
 from .printer import pretty_float
 from .transformation import Transformation
 from .utils import (
@@ -423,7 +424,9 @@ class Surface(Card, MaybeClose):
     def round(self) -> Surface:
         """Returns rounded version of self."""
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = []
         mod = self.modifier
         if mod:
@@ -442,7 +445,7 @@ class Surface(Card, MaybeClose):
             words.append(" ")
         return words
 
-    def mcnp_repr(self, pretty: bool = False) -> str:
+    def mcnp_repr(self, pretty: bool = False, numeric_format: NumericFormat | None = None) -> str:
         """Get string representation of the surface.
 
         An anonymous transformation cannot be referenced by a surface card, so
@@ -452,8 +455,8 @@ class Surface(Card, MaybeClose):
         """
         tr = self.transformation
         if tr is not None and tr.name() is None:
-            return self.apply_transformation().mcnp_repr(pretty)
-        return Card.mcnp_repr(self, pretty)
+            return self.apply_transformation().mcnp_repr(pretty, numeric_format=numeric_format)
+        return Card.mcnp_repr(self, pretty, numeric_format=numeric_format)
 
     def __getstate__(self):
         card_kwargs = self._card_options()
@@ -466,6 +469,13 @@ class Surface(Card, MaybeClose):
         Surface.__init__(
             self, name, transformation=transformation, modifier=modifier, **card_kwargs
         )
+
+
+def _format_plane_number(value: float, spec: str) -> str:
+    """Format a plane parameter, normalizing negative zero."""
+    if value == 0.0:
+        value = 0.0
+    return format(value, spec)
 
 
 def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
@@ -525,7 +535,9 @@ class RCC(Surface, _RCC):
         radius = args[0]._radius
         return center, direction, radius
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = Surface.mcnp_words(self, pretty)
         words.append("RCC")
         words.append(" ")
@@ -736,7 +748,9 @@ class BOX(Surface, _BOX):
         dir_z = np.dot(norm_z, diag) * norm_z
         return center, dir_x, dir_y, dir_z
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = Surface.mcnp_words(self, pretty)
         words.append("BOX")
         words.append(" ")
@@ -818,7 +832,7 @@ class Plane(Surface, _Plane):
                           system of this plane.
     """
 
-    __slots__ = (*SURFACE_SLOTS, "_k_digits", "_v_digits")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(self, normal: ArrayLike, offset: float, **options: Any) -> None:
         v = np.asarray(normal, dtype=np.float64)
@@ -829,12 +843,6 @@ class Plane(Surface, _Plane):
             length = np.linalg.norm(v)
             v /= length
             k /= length
-        self._k_digits = significant_digits(
-            k, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
-        self._v_digits = significant_array(
-            v, constants.FLOAT_TOLERANCE, resolution=constants.FLOAT_TOLERANCE
-        )
         Surface.__init__(self, **options)
         _Plane.__init__(self, v, k)
         self._sync_lcs()
@@ -862,16 +870,14 @@ class Plane(Surface, _Plane):
     def copy(self) -> Plane:
         """Create a copy of self.
 
-        Skips Plane.__init__ (directly calls _Plane.__init__) to avoid time-consuming
-        computation of significant digits .
+        Skips Plane.__init__ (directly calls _Plane.__init__) to preserve the
+        exact parameters without re-normalization.
 
         Returns
         -------
         New copy of self
         """
         instance = Plane.__new__(Plane)
-        instance._k_digits = self._k_digits
-        instance._v_digits = self._v_digits
         Surface.__init__(
             instance,
             self._name,
@@ -907,8 +913,6 @@ class Plane(Surface, _Plane):
     def reverse(self):
         """Gets the surface with reversed normal."""
         instance = Plane.__new__(Plane)
-        instance._k_digits = self._k_digits
-        instance._v_digits = self._v_digits
         Surface.__init__(
             instance,
             self._name,
@@ -920,22 +924,35 @@ class Plane(Surface, _Plane):
         instance._sync_lcs()
         return instance
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
+        """Get the words of the plane card.
+
+        The parameters are formatted on output using ``numeric_format`` (GEOUNED
+        defaults when omitted).  The ``pretty`` argument is ignored by Plane; it
+        is kept for compatibility with the other surface types.
+        """
+        fmt = numeric_format or NumericFormat()
         words = Surface.mcnp_words(self, pretty)
         _v = self._get_v()
         if np.array_equal(_v, EX):
             words.append("PX")
+            spec = fmt.P_xyz
         elif np.array_equal(_v, EY):
             words.append("PY")
+            spec = fmt.P_xyz
         elif np.array_equal(_v, EZ):
             words.append("PZ")
+            spec = fmt.P_xyz
         else:
             words.append("P")
-            for v, p in zip(_v.tolist(), self._v_digits.tolist(), strict=False):
+            for v in _v:
                 words.append(" ")
-                words.append(pretty_float(v, p))
+                words.append(_format_plane_number(float(v), fmt.P_abc))
+            spec = fmt.P_d
         words.append(" ")
-        words.append(pretty_float(-self._get_k(), self._k_digits))
+        words.append(_format_plane_number(float(-self._get_k()), spec))
         return words
 
     def is_close_to(
@@ -974,18 +991,26 @@ class Plane(Surface, _Plane):
     def __setstate__(self, state):
         v, k, surf_state = state
         name, card_kwargs, transformation, modifier = surf_state
-        self.__init__(
-            v, k, name=name, transformation=transformation, modifier=modifier, **card_kwargs
+        # Restore the normalized parameters as-is to keep exact equality after
+        # a pickle round-trip.
+        Surface.__init__(
+            self,
+            name,
+            transformation=transformation,
+            modifier=modifier,
+            **card_kwargs,
         )
+        _Plane.__init__(self, v, k)
+        self._sync_lcs()
 
     def __repr__(self):
         return f"Plane({self._v}, {self._k}, {self._extra or ''})"
 
     def _get_k(self):
-        return round_scalar(self._k, self._k_digits)
+        return self._k
 
     def _get_v(self):
-        return round_array(self._v, self._v_digits)
+        return self._v
 
 
 class Sphere(Surface, _Sphere):
@@ -1123,7 +1148,7 @@ class Sphere(Surface, _Sphere):
             **self._card_options(),
         )
 
-    def mcnp_words(self, pretty: bool = False):
+    def mcnp_words(self, pretty: bool = False, numeric_format: NumericFormat | None = None):
         words = Surface.mcnp_words(self)
         if np.all(self._get_center() == np.array([0.0, 0.0, 0.0])):
             words.append("SO")
@@ -1283,7 +1308,7 @@ class Cylinder(Surface, _Cylinder):
             **self._card_options(),
         )
 
-    def mcnp_words(self, pretty: bool = False):
+    def mcnp_words(self, pretty: bool = False, numeric_format: NumericFormat | None = None):
         words = Surface.mcnp_words(self)
         if np.all(self._get_axis() == np.array([1.0, 0.0, 0.0])):
             if self._get_pt()[1] == 0.0 and self._get_pt()[2] == 0.0:
@@ -1557,7 +1582,9 @@ class Cone(Surface, _Cone):
             return mckit.Shape("U", cone, mckit.Shape(op, plane))
         return cone
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = Surface.mcnp_words(self)
         if np.all(self._get_axis() == np.array([1.0, 0.0, 0.0])):
             if self._get_apex()[1] == 0.0 and self._get_apex()[2] == 0.0:
@@ -1757,7 +1784,9 @@ class GQuadratic(Surface, _GQuadratic):
             **self._card_options(),
         )
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = Surface.mcnp_words(self)
         words.append("GQ")
         m = self._get_m()
@@ -1951,7 +1980,9 @@ class Torus(Surface, _Torus):
             **self._card_options(),
         )
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = Surface.mcnp_words(self)
         if np.all(self._get_axis() == np.array([1.0, 0.0, 0.0])):
             words.append("TX")

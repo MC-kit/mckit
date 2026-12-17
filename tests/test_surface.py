@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from mckit.box import Box
+from mckit.numeric_format import NumericFormat
 from mckit.surface import BOX, RCC, Cone, Cylinder, GQuadratic, Plane, Sphere, Torus, create_surface
 from mckit.transformation import Transformation, calc_z_rotation
 
@@ -562,12 +563,14 @@ class TestPlane:
         surf = Plane(norm, offset, transform=transform, **options)
         surf_un = pass_through_pickle(surf)
         assert surf.is_close_to(surf_un)
+        assert surf == surf_un
         np.testing.assert_array_almost_equal(surf._v, surf_un._v)
         np.testing.assert_almost_equal(surf._k, surf_un._k)
         if transform:
             surf = surf.apply_transformation()
             surf_un = pass_through_pickle(surf)
-            surf_un.is_close_to(surf)
+            assert surf_un.is_close_to(surf)
+            assert surf == surf_un
             np.testing.assert_array_almost_equal(surf._v, surf_un._v)
             np.testing.assert_almost_equal(surf._k, surf_un._k)
         assert_same_state(surf, surf_un)
@@ -637,34 +640,30 @@ class TestPlane:
                 surfs,
                 [
                     "1 PX 5",
-                    "1 PX 5",
-                    "1 PX 5",
+                    "1 PX 5.0000000000010001",
+                    "1 PX 4.9999999999989999",
                     "1 PX 5.00000000001",
                     "2 PY 5",
-                    "2 PY 5",
-                    "2 PY 5",
+                    "2 PY 5.0000000000010001",
+                    "2 PY 4.9999999999989999",
                     "2 PY 5.00000000001",
                     "3 PZ 5",
-                    "3 PZ 5",
-                    "3 PZ 5",
+                    "3 PZ 5.0000000000010001",
+                    "3 PZ 4.9999999999989999",
                     "3 PZ 5.00000000001",
-                    "4 PX 5",
-                    "4 PY 5",
-                    "4 PZ 5",
-                    "5 P 0.707106781187 0.707106781187 0 -2.828427124746",
-                    "5 P 0.707106781187 0.707106781187 0 -2.828427124746",
+                    "4 P 1 4.9999999999999999e-13 -4.9999999999999999e-13 5",
+                    "4 P -4.9999999999999999e-13 1 4.9999999999999999e-13 5.0000000000010001",
+                    "4 P 4.9999999999999999e-13 -4.9999999999999999e-13 1 4.9999999999989999",
+                    "5 P 0.70710678118654746 0.70710678118654746 0 -2.8284271247461898",
+                    "5 P 0.70710678118654746 0.70710678118654746 0 -2.8284271247461898",
                 ],
                 strict=False,
             )
         ),
     )
-    def test_mcnp_pretty_repr(self, surface, answer):
-        # s = surface.round()
-        s = surface
-        desc = s.mcnp_repr(pretty=True)
+    def test_mcnp_repr_exact(self, surface, answer):
+        desc = surface.mcnp_repr(numeric_format=NumericFormat.exact())
         assert desc == answer
-        # desc = s.mcnp_repr(pretty=False)
-        # assert desc == answer
 
     @pytest.mark.parametrize(
         "surface, answer",
@@ -672,23 +671,23 @@ class TestPlane:
             zip(
                 surfs,
                 [
-                    "1 PX 5",
-                    "1 PX 5",
-                    "1 PX 5",
-                    "1 PX 5.00000000001",
-                    "2 PY 5",
-                    "2 PY 5",
-                    "2 PY 5",
-                    "2 PY 5.00000000001",
-                    "3 PZ 5",
-                    "3 PZ 5",
-                    "3 PZ 5",
-                    "3 PZ 5.00000000001",
-                    "4 PX 5",
-                    "4 PY 5",
-                    "4 PZ 5",
-                    "5 P 0.707106781187 0.707106781187 0 -2.828427124746",
-                    "5 P 0.707106781187 0.707106781187 0 -2.828427124746",
+                    "1 PX  5.0000000e+00",
+                    "1 PX  5.0000000e+00",
+                    "1 PX  5.0000000e+00",
+                    "1 PX  5.0000000e+00",
+                    "2 PY  5.0000000e+00",
+                    "2 PY  5.0000000e+00",
+                    "2 PY  5.0000000e+00",
+                    "2 PY  5.0000000e+00",
+                    "3 PZ  5.0000000e+00",
+                    "3 PZ  5.0000000e+00",
+                    "3 PZ  5.0000000e+00",
+                    "3 PZ  5.0000000e+00",
+                    "4 P  1.0000000e+00  5.0000000e-13 -5.0000000e-13  5.0000000e+00",
+                    "4 P -5.0000000e-13  1.0000000e+00  5.0000000e-13  5.0000000e+00",
+                    "4 P  5.0000000e-13 -5.0000000e-13  1.0000000e+00  5.0000000e+00",
+                    "5 P  7.0710678e-01  7.0710678e-01  0.0000000e+00 -2.8284271e+00",
+                    "5 P  7.0710678e-01  7.0710678e-01  0.0000000e+00 -2.8284271e+00",
                 ],
                 strict=False,
             )
@@ -696,9 +695,34 @@ class TestPlane:
     )
     def test_mcnp_repr(self, surface, answer):
         desc = surface.mcnp_repr()
-        assert desc == answer, (
-            "Should print values exactly with 13 digits precision, and round integer values"
+        assert desc == answer
+
+    def test_init_does_not_round_parameters(self):
+        offset = 5.0 + 1.0e-12
+        plane = create_surface("PX", offset, name=1)
+
+        assert plane._k == -offset
+        assert plane._get_k() == plane._k
+        np.testing.assert_array_equal(plane._get_v(), [1.0, 0.0, 0.0])
+        assert plane.mcnp_repr(numeric_format=NumericFormat.exact()) == ("1 PX 5.0000000000010001")
+
+    def test_round_still_snaps_on_demand(self):
+        plane = create_surface("PX", 5.0 + 1.0e-12, name=1)
+        rounded = plane.round()
+
+        assert plane._k == -(5.0 + 1.0e-12)
+        assert rounded._k == -5.0
+
+    def test_mcnp_repr_matches_geouned_reference(self):
+        # Numeric tail of GEOUNED's cylinder_box.mcnp plane card 5.
+        plane = Plane([0.94664926, 9.5825876e-09, 0.32226569], 88.839591, name=5)
+
+        assert plane.mcnp_repr() == (
+            "5 P  9.4664926e-01  9.5825876e-09  3.2226569e-01 -8.8839591e+01"
         )
+
+    def test_mcnp_repr_normalizes_negative_zero(self):
+        assert create_surface("PX", 0.0, name=1).mcnp_repr() == "1 PX  0.0000000e+00"
 
 
 class TestSphere:
@@ -3724,13 +3748,13 @@ def test_mcnp_repr_bakes_anonymous_transformation(transform):
 def test_mcnp_repr_keeps_anonymous_transformation_geometry():
     plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0]), name=1)
 
-    assert plane.mcnp_repr() == "1 PX 1"
+    assert plane.mcnp_repr() == "1 PX  1.0000000e+00"
 
 
 def test_mcnp_repr_keeps_named_transformation():
     plane = Plane([1, 0, 0], 0.0, transform=Transformation(translation=[1, 0, 0], name=3), name=1)
 
-    assert plane.mcnp_repr() == "1 3 PX 0"
+    assert plane.mcnp_repr() == "1 3 PX  0.0000000e+00"
 
 
 def test_mcnp_words_rejects_anonymous_transformation(transform):
@@ -3902,7 +3926,7 @@ def test_create_surface_error_points_on_different_sheets():
 @pytest.mark.parametrize(
     "params, answer",
     [
-        ((1.0, 1.0, 1.0, 2.0), "None PZ 1"),  # points with the same height -> plane
+        ((1.0, 1.0, 1.0, 2.0), "None PZ  1.0000000e+00"),  # points with the same height -> plane
         ((1.0, 2.0, 3.0, 2.0), "None CZ 2"),  # points with the same radius -> cylinder
         ((1.0, 2.0, 3.0, 4.0), "None KZ -1 1 1"),  # points on the same cone sheet
     ],

@@ -15,6 +15,7 @@ import pytest
 from mckit.body import Body, Card, Shape
 from mckit.box import Box
 from mckit.material import Composition, Element, Material
+from mckit.numeric_format import NumericFormat
 from mckit.parser import ParseResult, from_file, from_text
 from mckit.surface import RCC, Sphere, Surface, create_surface
 from mckit.transformation import Transformation
@@ -1067,7 +1068,9 @@ def test_simplify(universe, case, complexities, verbose):
 def test_save(universe, case, box, tmp_path):
     u = universe(case)
     out = tmp_path / "test-save.mcnp"
-    u.save(out)
+    # Geometry-preservation checks need lossless output; GEOUNED formatting is
+    # covered separately by the format tests.
+    u.save(out, numeric_format=NumericFormat.exact())
     ur = from_file(out).universe
 
     points = box.generate_random_points(100000)
@@ -1149,6 +1152,42 @@ def test_save_follows_fill_order_across_universes(tmp_path) -> None:
 
     assert [c.name() for c in saved.cells] == [9, 1]
     assert [s.name() for s in saved.surfaces or []] == [9, 1]
+
+
+@pytest.mark.parametrize("method", ["save", "save_sorted"])
+def test_save_uses_geouned_plane_format_by_default(tmp_path, method) -> None:
+    case = textwrap.dedent(
+        """\
+        plane format
+        1 0 -1 imp:n=1
+
+        1 PX 5.00000000001
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "plane.i"
+
+    getattr(u, method)(out)
+
+    assert "1 PX  5.0000000e+00" in out.read_text(encoding="utf8")
+
+
+@pytest.mark.parametrize("method", ["save", "save_sorted"])
+def test_save_accepts_exact_numeric_format(tmp_path, method) -> None:
+    case = textwrap.dedent(
+        """\
+        plane format
+        1 0 -1 imp:n=1
+
+        1 PX 5.00000000001
+        """
+    )
+    u = from_text(case).universe
+    out = tmp_path / "plane-exact.i"
+
+    getattr(u, method)(out, numeric_format=NumericFormat.exact())
+
+    assert "1 PX 5.00000000001" in out.read_text(encoding="utf8")
 
 
 def test_save_names_anonymous_surface_transformation(tmp_path, caplog):

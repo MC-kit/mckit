@@ -12,6 +12,7 @@ from operator import xor
 import numpy as np
 
 from .card import CARD_SLOTS, Card
+from .numeric_format import NumericFormat
 
 if TYPE_CHECKING:
     from mckit.utils.named import Name
@@ -215,7 +216,9 @@ class Composition(Card):
     def __len__(self) -> int:
         return len(self._composition.keys())
 
-    def mcnp_words(self, pretty: bool = False) -> list[str]:
+    def mcnp_words(
+        self, pretty: bool = False, numeric_format: NumericFormat | None = None
+    ) -> list[str]:
         words = [f"M{self.name()} "]
         for elem, frac in self._composition.items():
             words.append(elem.mcnp_repr())
