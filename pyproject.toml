@@ -4,7 +4,7 @@ requires = [ "numpy", "scikit-build-core>=0.13" ]
 
 [project]
 name = "mckit"
-version = "0.10.7"
+version = "0.11.0"
 description = "Tools to process MCNP models and results"
 readme = "README.rst"
 keywords = [ "mckit", "MCNP" ]
@@ -18,7 +18,7 @@ classifiers = [
   "Operating System :: MacOS",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
-  "Programming Language :: C",
+  "Programming Language :: C++",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
