@@ -7,7 +7,7 @@ project-excludes = [
     "**/.*",
 ]
 python-platform = "linux"
-python-version = "3.13.0"
+python-version = "3.14.0"
 search-path = ["src", "tests"]
 infer-with-first-use = false
 

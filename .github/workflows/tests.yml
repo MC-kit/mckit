@@ -63,7 +63,7 @@ jobs:
         uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
 
 
-# mckit typing is implemented using ty and is included to prek config
+# typing is implemented using ty and is included to prek config
 
   docs:
     runs-on: ubuntu-latest

@@ -171,7 +171,7 @@ export HOST := "$(hostname)"
 
 # check correct typing at runtime
 [group('test')]
-typeguard *args:
+@typeguard *args:
     uv run --no-dev --group test --group typeguard pytest --typeguard-packages=src {{ args }}
 
 # create local benchmark baseline
