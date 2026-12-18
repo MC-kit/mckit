@@ -10,6 +10,7 @@ import pytest
 
 from mckit.body import Body, Filler, Shape, Simplifier, simplify, simplify_mp, simplify_mpp
 from mckit.box import Box
+from mckit.geometry import _clear_statistics_cache, _statistics_cache_size
 from mckit.material import Material
 from mckit.surface import create_surface
 from mckit.transformation import Transformation
@@ -2474,10 +2475,79 @@ class TestShapeInternals:
         py0 = create_surface("PY", 0, name=3)
         py2 = create_surface("PY", 2, name=4)
         shape = Shape("I", px0, py0, Shape("U", py2, Shape("I", px0, py0)))
-        shape.collect_statistics(Box([0, 0, 0], 4, 4, 4), 0.05)
-        variants = shape.get_simplest(0)
+        statistics = shape.collect_statistics(Box([0, 0, 0], 4, 4, 4), 0.05)
+        variants = shape.get_simplest(0, statistics)
         assert [v.complexity() for v in variants] == [2, 4]
         assert variants[0] == Shape("I", px0, py0)
+
+    def test_statistics_are_extracted_from_shape(self):
+        """Collection returns a separate object and leaves no statistics on the shape."""
+        px, py, _pz = _axes()
+        shape = Shape("I", px, py)
+        box = Box([0, 0, 0], 4, 4, 4)
+        assert shape.get_stat_table().shape == (0, 2)
+        statistics = shape.collect_statistics(box, 0.05)
+        assert statistics.root_box == box
+        assert statistics.min_vol == 0.05
+        assert statistics.table_count >= 1
+        assert statistics.entry_count > 0
+        assert statistics.get_stat_table(shape).shape[1] == 2
+        assert shape.get_stat_table().shape == (0, 2)
+
+    def test_statistics_are_reused_for_same_model_and_box(self):
+        px, py, _pz = _axes()
+        box = Box([0, 0, 0], 4, 4, 4)
+        _clear_statistics_cache()
+        assert _statistics_cache_size() == 0
+
+        first = Shape("I", px, py).collect_statistics(box, 0.05)
+        second = Shape("I", px, py).collect_statistics(box, 0.05)
+        assert second.collection_id == first.collection_id
+        assert _statistics_cache_size() == 1
+
+        different_min_vol = Shape("I", px, py).collect_statistics(box, 0.1)
+        assert different_min_vol.collection_id != first.collection_id
+        different_box = Shape("I", px, py).collect_statistics(Box([0, 0, 0], 2, 2, 2), 0.05)
+        assert different_box.collection_id != first.collection_id
+        assert _statistics_cache_size() == 3
+
+    def test_statistics_cache_is_keyed_by_model(self):
+        px, py, _pz = _axes()
+        py_moved = create_surface("PY", 1, name=2)
+        box = Box([0, 0, 0], 4, 4, 4)
+        _clear_statistics_cache()
+
+        original = Shape("I", px, py).collect_statistics(box, 0.05)
+        moved = Shape("I", px, py_moved).collect_statistics(box, 0.05)
+        assert moved.model_fingerprint != original.model_fingerprint
+        assert moved.collection_id != original.collection_id
+        assert _statistics_cache_size() == 2
+
+    def test_statistics_dependent_on_surface_transformation(self):
+        px, py, _pz = _axes()
+        box = Box([0, 0, 0], 4, 4, 4)
+        _clear_statistics_cache()
+
+        first = Shape("I", px, py).collect_statistics(box, 0.05)
+        py.transformation = Transformation(translation=[0, 1, 0])
+        second = Shape("I", px, py).collect_statistics(box, 0.05)
+        assert second.model_fingerprint != first.model_fingerprint
+        assert second.collection_id != first.collection_id
+
+    def test_statistics_for_nested_composite_uses_node_path(self):
+        px, py, pz = _axes()
+        box = Box([0, 0, 0], 4, 4, 4)
+        _clear_statistics_cache()
+        child = Shape("U", px, py)
+        shape = Shape("I", child, pz)
+        statistics = shape.collect_statistics(box, 0.05)
+        assert statistics.get_stat_table(shape).shape[1] == 2
+        child_table = statistics.get_stat_table(child, (0,))
+        assert child_table.shape[1] == 2
+        assert child_table.shape[0] > 0
+        assert statistics.get_stat_table((0,)).shape == child_table.shape
+        assert statistics.get_stat_table().shape[1] == 2
+        assert statistics.get_stat_table(shape.args[1], (1,)).shape == (0, 1)
 
     def test_equality_with_mismatched_args_groups(self):
         """Shapes with unequal hash group composition are never equal."""

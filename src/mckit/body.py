@@ -24,6 +24,7 @@ from mckit.constants import MIN_BOX_VOLUME
 # pyrefly: ignore [missing-import]
 # pyright: reportMissingModuleSource=false
 from mckit.geometry import Shape as _Shape
+from mckit.geometry import ShapeStatistics as _ShapeStatistics
 from mckit.printer import CELL_OPTIONS, print_option
 from mckit.surface import Surface
 from mckit.transformation import Transformation
@@ -349,10 +350,14 @@ class Shape(_Shape):
         """Check, if the shape is empty."""
         return self.opc == "E"
 
-    def split_shape(self) -> list[Shape]:
+    def split_shape(
+        self,
+        statistics: _ShapeStatistics | None = None,
+        path: tuple[int, ...] = (),
+    ) -> list[Shape]:
         def _scan() -> Generator[Shape]:
             if self.opc == "U":
-                stat = self.get_stat_table()
+                stat = self.get_stat_table(statistics, path)
                 drop_index = np.nonzero(np.all(stat == -1, axis=1))[0]
                 arg_results = np.delete(stat, drop_index, axis=0)
                 index_groups = self._find_groups(arg_results == +1)
@@ -361,7 +366,10 @@ class Shape(_Shape):
                     args = (self.args[i] for i in index)
                     yield Shape("U", *args)
             elif self.opc == "I":
-                arg_groups = (cast(Shape, arg).split_shape() for arg in self.args)
+                arg_groups = (
+                    cast(Shape, arg).split_shape(statistics, (*path, index))
+                    for index, arg in enumerate(self.args)
+                )
                 for args in product(*arg_groups):
                     yield Shape("I", *args)
             else:
@@ -383,7 +391,12 @@ class Shape(_Shape):
                 break
         return groups
 
-    def get_simplest(self, trim_size: int = 0) -> list[Shape]:  # noqa: PLR0911
+    def get_simplest(  # noqa: PLR0911
+        self,
+        trim_size: int = 0,
+        statistics: _ShapeStatistics | None = None,
+        path: tuple[int, ...] = (),
+    ) -> list[Shape]:
         """Gets the simplest found description of the shape.
 
         Parameters
@@ -391,6 +404,11 @@ class Shape(_Shape):
         trim_size
             Shape variants with complexity greater than minimal one more than
             trim_size are thrown away.
+        statistics
+            Statistics collected for this shape tree. Without statistics the
+            shape degenerates to the inverse of its operation.
+        path
+            Path of this node from the shape root in the statistics tree.
 
         Returns
         -------
@@ -400,7 +418,7 @@ class Shape(_Shape):
             return [self]
         node_cases = []
         complexities = []
-        stat = self.get_stat_table()
+        stat = self.get_stat_table(statistics, path)
         if self.opc == "I":
             val = -1
         elif self.opc == "U":
@@ -429,7 +447,9 @@ class Shape(_Shape):
             # return None  # TODO dvp: what's the logic here?
         unique = reduce(lambda a, b: a.union(b), (set(x) for x in final_cases))
         args = self.args
-        node_variants = {i: cast(Shape, args[i]).get_simplest(trim_size) for i in unique}
+        node_variants = {
+            i: cast(Shape, args[i]).get_simplest(trim_size, statistics, (*path, i)) for i in unique
+        }
         for indices in final_cases:
             variants = [node_variants[i] for i in indices]
             for args in product(*variants):
@@ -1019,8 +1039,8 @@ class Body(Card):
         -------
             Simplified version of this cell.
         """
-        self._shape.collect_statistics(box, min_volume)
-        variants = self._shape.get_simplest(trim_size)
+        statistics = self._shape.collect_statistics(box, min_volume)
+        variants = self._shape.get_simplest(trim_size, statistics)
 
         return Body(
             variants[0],
@@ -1036,8 +1056,8 @@ class Body(Card):
         -------
             cells list
         """
-        self.shape.collect_statistics(box, min_volume)
-        shape_groups = self.shape.split_shape()
+        statistics = self.shape.collect_statistics(box, min_volume)
+        shape_groups = self.shape.split_shape(statistics)
         return [
             Body(
                 shape,
