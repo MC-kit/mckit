@@ -87,6 +87,7 @@ add_library(
     src/mckit/_geometry/box.cpp
     src/mckit/_geometry/shape.cpp
     src/mckit/_geometry/surface.cpp
+    src/mckit/_geometry/stats.cpp
     src/mckit/_geometry/transformation.cpp
     src/mckit/_geometry/stats.h
     src/mckit/_geometry/rand.h

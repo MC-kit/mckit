@@ -96,7 +96,7 @@ FinalShape::FinalShape(int opc, Surface *surface) : Shape(opc), surf(surface)
  * @param zero_surfaces The number of surfaces that was tested to be zero.
  * @return  BOX_INSIDE_SHAPE | BOX_CAN_INTERSECT_SHAPE | BOX_OUTSIDE_SHAPE
  */
-int FinalShape::do_test_box(const Box &box, char collect, int *zero_surfaces)
+int FinalShape::do_test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector * /*collector*/)
 {
     bool already = false;
     int result = surface_test_box(surf, &box, &already);
@@ -148,7 +148,8 @@ VoidShape::VoidShape(int opc) : Shape(opc)
 {
 }
 
-int VoidShape::do_test_box(const Box & /*box*/, char /*collect*/, int * /*zero_surfaces*/)
+int VoidShape::do_test_box(const Box & /*box*/, char /*collect*/, int * /*zero_surfaces*/,
+                           StatisticsCollector * /*collector*/)
 {
     return opc_ == UNIVERSE ? BOX_INSIDE_SHAPE : BOX_OUTSIDE_SHAPE;
 }
@@ -164,24 +165,28 @@ CompositeShape::CompositeShape(int opc, std::span<Shape *const> args) : Shape(op
 {
 }
 
-int CompositeShape::do_test_box(const Box &box, char collect, int *zero_surfaces)
+int CompositeShape::do_test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector)
 {
     std::vector<char> sub(args.size());
 
     for (size_t i = 0; i < args.size(); ++i)
     {
-        sub[i] = args[i]->test_box(box, collect, zero_surfaces);
+        if (collector != nullptr)
+            collector->push(static_cast<std::uint32_t>(i));
+        sub[i] = args[i]->test_box(box, collect, zero_surfaces, collector);
+        if (collector != nullptr)
+            collector->pop();
     }
 
     int result =
         opc_ == INTERSECTION ? geom_intersection(sub.data(), sub.size(), 1) : geom_union(sub.data(), sub.size(), 1);
 
     // TODO: Review statistics collection
-    if (collect != 0 && result != 0)
+    if (collect != 0 && result != 0 && collector != nullptr)
     {
         // On a duplicate key the first recorded volume is kept -
         // the new entry is discarded, as the former rbtree did.
-        stat_entries.entries.emplace(std::move(sub), box.volume);
+        collector->record(std::move(sub), box.volume);
     }
     return result;
 }
@@ -209,19 +214,6 @@ void CompositeShape::do_reset_cache()
     }
 }
 
-void CompositeShape::do_reset_stat()
-{
-    stat_entries.entries.clear();
-    if (!args.empty())
-    {
-        for (Shape *arg : args)
-        {
-            if (arg != nullptr)
-                arg->reset_stat();
-        }
-    }
-}
-
 int CompositeShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const
 {
     for (const Shape *arg : args)
@@ -233,7 +225,7 @@ int CompositeShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subd
 
 // --- Common algorithms -----------------------------------------------------
 
-int Shape::test_box(const Box &box, char collect, int *zero_surfaces)
+int Shape::test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector)
 {
     std::lock_guard<std::mutex> lock(cache_mutex_);
 
@@ -256,7 +248,7 @@ int Shape::test_box(const Box &box, char collect, int *zero_surfaces)
             return last_box_result_;
     }
 
-    int result = do_test_box(box, collect, zero_surfaces);
+    int result = do_test_box(box, collect, zero_surfaces, collector);
 
     // Cache test result;
     if (collect >= 0 && !(box.subdiv & HIGHEST_BIT))
@@ -270,10 +262,10 @@ int Shape::test_box(const Box &box, char collect, int *zero_surfaces)
 // Tests box location with respect to the shape. It tries to find out
 // if the box really intersects the shape with desired accuracy.
 // Returns BOX_INSIDE_SHAPE | BOX_CAN_INTERSECT_SHAPE | BOX_OUTSIDE_SHAPE
-int Shape::ultimate_test_box(const Box &box, double min_vol, char collect)
+int Shape::ultimate_test_box(const Box &box, double min_vol, char collect, StatisticsCollector *collector)
 {
     int zero_surfaces = 0;
-    int result = test_box(box, collect, &zero_surfaces);
+    int result = test_box(box, collect, &zero_surfaces, collector);
     if (collect > 0 && result == BOX_CAN_INTERSECT_SHAPE)
     {
         // If collect is on and result is 0 we have the following possibilities:
@@ -296,7 +288,7 @@ int Shape::ultimate_test_box(const Box &box, double min_vol, char collect)
                 {
                     zs[j]->override_result(box.subdiv, ((i >> j) & 1) * 2 - 1);
                 }
-                test_box(box, -collect, nullptr);
+                test_box(box, -collect, nullptr, collector);
             }
             return result;
         }
@@ -304,8 +296,8 @@ int Shape::ultimate_test_box(const Box &box, double min_vol, char collect)
     if (result == BOX_CAN_INTERSECT_SHAPE && box.volume > min_vol)
     {
         auto [box1, box2] = box.split(BOX_SPLIT_AUTODIR, 0.5);
-        int result1 = ultimate_test_box(box1, min_vol, collect);
-        int result2 = ultimate_test_box(box2, min_vol, collect);
+        int result1 = ultimate_test_box(box1, min_vol, collect, collector);
+        int result2 = ultimate_test_box(box2, min_vol, collect, collector);
         if (result1 != BOX_CAN_INTERSECT_SHAPE && result2 != BOX_CAN_INTERSECT_SHAPE)
             return result1; // No matter what value (result1 or result2) is
                             // returned because they will be equal.
@@ -388,24 +380,14 @@ double Shape::volume(const Box &box, double min_vol)
 }
 
 /**
-  Resets cache of shape and all objects involved: last_box in a surface or
-  underlying shapes.
+ * Resets cache of shape and all objects involved: last_box in a surface or
+ * underlying shapes.
  */
 void Shape::reset_cache()
 {
     std::lock_guard<std::mutex> lock(cache_mutex_);
     last_box_ = 0;
     do_reset_cache();
-}
-
-/**
- * Resets collected statistics or initializes statistics storage.
- */
-void Shape::reset_stat()
-{
-    std::lock_guard<std::mutex> lock(cache_mutex_);
-    last_box_ = 0;
-    do_reset_stat();
 }
 
 // Gets shape's contour. Returns the number of points in the contour.
@@ -426,33 +408,33 @@ size_t Shape::contour(const Box &box, double min_vol, double *buffer)
     return 1;
 }
 
-// Collects statistics about shape.
-void Shape::collect_statistics(const Box &box, double min_vol)
+// Collects statistics about shape, reusing cached statistics when possible.
+std::shared_ptr<ShapeStatistics> Shape::collect_statistics(const Box &box, double min_vol)
 {
-    reset_stat();
-    ultimate_test_box(box, min_vol, 1);
+    StatisticsKey key = make_statistics_key(*this, box, min_vol);
+    StatisticsStore &store = global_statistics_store();
+    if (std::shared_ptr<ShapeStatistics> cached = store.find(key))
+        return cached;
+
+    auto statistics = std::make_shared<ShapeStatistics>(box, min_vol, key);
+    reset_cache();
+    StatisticsCollector collector(*statistics);
+    ultimate_test_box(box, min_vol, 1, &collector);
+    store.store(key, statistics);
+    return statistics;
 }
 
-// Gets statistics table
-std::vector<char> Shape::get_stat_table(size_t &nrows, size_t &ncols) const
+// Gets statistics table for the node at path.
+std::vector<char> Shape::get_stat_table(const ShapeStatistics *statistics, const NodePath &path, size_t &nrows,
+                                        size_t &ncols) const
 {
-    std::lock_guard<std::mutex> lock(cache_mutex_);
-    const StatsMap *stat = stats();
     ncols = alen();
-    nrows = stat == nullptr ? 0 : stat->entries.size();
-    std::vector<char> table(nrows * ncols, '\0');
-    size_t i = 0;
-    if (stat != nullptr)
+    if (statistics == nullptr)
     {
-        for (const auto &entry : stat->entries)
-        {
-            const std::vector<char> &key = entry.first;
-            for (size_t j = 0; j < ncols; ++j)
-                table[i * ncols + j] = key[j];
-            ++i;
-        }
+        nrows = 0;
+        return {};
     }
-    return table;
+    return statistics->get_stat_table(path, ncols, nrows);
 }
 
 // --- Factory ---------------------------------------------------------------

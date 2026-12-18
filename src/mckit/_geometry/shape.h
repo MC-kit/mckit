@@ -81,7 +81,8 @@ struct Shape
     /// Tests box location with respect to the shape.
     ///
     /// @return BOX_INSIDE_SHAPE | BOX_CAN_INTERSECT_SHAPE | BOX_OUTSIDE_SHAPE
-    int test_box(const Box &box, char collect = 0, int *zero_surfaces = nullptr);
+    int test_box(const Box &box, char collect = 0, int *zero_surfaces = nullptr,
+                 StatisticsCollector *collector = nullptr);
 
     /// Tests box location with respect to a Shape.
     ///
@@ -89,7 +90,7 @@ struct Shape
     /// accuracy.
     ///
     /// @return BOX_INSIDE_SHAPE | BOX_CAN_INTERSECT_SHAPE | BOX_OUTSIDE_SHAPE
-    int ultimate_test_box(const Box &box, double min_vol, char collect);
+    int ultimate_test_box(const Box &box, double min_vol, char collect, StatisticsCollector *collector = nullptr);
 
     /// Tests whether points belong to this shape.
     void test_points(size_t npts, const double *points, char *result) const;
@@ -115,21 +116,24 @@ struct Shape
     /// @param buffer Buffer, where points are put.
     size_t contour(const Box &box, double min_vol, double *buffer);
 
-    /// Resets collected statistics.
-    void reset_stat();
-
     /// Resets cache of shape and all objects involved.
     void reset_cache();
 
     /// Collects statistics about shapes.
     ///
+    /// Statistics are looked up in the persistent (in-memory) store and
+    /// reused when the model, root box and minimum volume match a previous
+    /// collection.
+    ///
     /// @param box Global box, where statistics is collected.
     /// @param min_vol minimal volume, when splitting process stops.
-    void collect_statistics(const Box &box, double min_vol);
+    /// @return statistics object owned by the caller and the store.
+    std::shared_ptr<ShapeStatistics> collect_statistics(const Box &box, double min_vol);
 
     /// Gets statistics table as a row-major char matrix
-    /// with `nrows` rows and `ncols` columns.
-    std::vector<char> get_stat_table(size_t &nrows, size_t &ncols) const;
+    /// with `nrows` rows and `ncols` columns for the node at `path`.
+    std::vector<char> get_stat_table(const ShapeStatistics *statistics, const NodePath &path, size_t &nrows,
+                                     size_t &ncols) const;
 
     /// Collects pointers to surfaces, which were tested at the given subdivision.
     ///
@@ -146,24 +150,13 @@ struct Shape
     }
 
     /// Tests the box without shape-level caching.
-    virtual int do_test_box(const Box &box, char collect, int *zero_surfaces) = 0;
+    virtual int do_test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector) = 0;
 
     /// Tests points without shape-level dispatch.
     virtual void do_test_points(size_t npts, const double *points, char *result) const = 0;
 
     /// Resets the cache of the child objects only.
     virtual void do_reset_cache() = 0;
-
-    /// Resets the statistics of the child objects only.
-    virtual void do_reset_stat()
-    {
-    }
-
-    /// Statistics storage or nullptr when the shape does not collect it.
-    virtual const StatsMap *stats() const
-    {
-        return nullptr;
-    }
 
     int opc_;                 ///< Code of operation applied to arguments (see enum Operation)
     uint64_t last_box_ = 0;   ///< Subdivision code of last tested box
@@ -188,7 +181,7 @@ struct FinalShape final : Shape
     }
 
   protected:
-    int do_test_box(const Box &box, char collect, int *zero_surfaces) override;
+    int do_test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector) override;
     void do_test_points(size_t npts, const double *points, char *result) const override;
     void do_reset_cache() override;
     int set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const override;
@@ -203,7 +196,7 @@ struct VoidShape final : Shape
     explicit VoidShape(int opc);
 
   protected:
-    int do_test_box(const Box &box, char collect, int *zero_surfaces) override;
+    int do_test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector) override;
     void do_test_points(size_t npts, const double *points, char *result) const override;
     void do_reset_cache() override
     {
@@ -226,19 +219,13 @@ struct CompositeShape final : Shape
     }
 
   protected:
-    int do_test_box(const Box &box, char collect, int *zero_surfaces) override;
+    int do_test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector) override;
     void do_test_points(size_t npts, const double *points, char *result) const override;
     void do_reset_cache() override;
-    void do_reset_stat() override;
     int set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const override;
-    const StatsMap *stats() const override
-    {
-        return &stat_entries;
-    }
 
   public:
     std::vector<Shape *> args;
-    StatsMap stat_entries;
 };
 
 /// Factory: creates the proper Shape subclass for the requested operation.

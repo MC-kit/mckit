@@ -1,11 +1,13 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 
 #include <numpy/arrayobject.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -213,6 +215,40 @@ const Box &as_box(nb::handle obj)
     if (!nb::isinstance<Box>(obj))
         throw std::invalid_argument("Box instance is expected");
     return *nb::cast<const Box *>(obj);
+}
+
+const ShapeStatistics *as_statistics(nb::handle obj)
+{
+    if (obj.is_none())
+        return nullptr;
+    if (!nb::isinstance<ShapeStatistics>(obj))
+        throw std::invalid_argument("ShapeStatistics instance is expected");
+    return nb::cast<const ShapeStatistics *>(obj);
+}
+
+NodePath as_node_path(nb::handle obj)
+{
+    NodePath path;
+    if (obj.is_none())
+        return path;
+    if (!PyTuple_Check(obj.ptr()) && !PyList_Check(obj.ptr()))
+        throw std::invalid_argument("A tuple or list of child indices is expected");
+    nb::object sequence = nb::steal(PySequence_Fast(obj.ptr(), "A sequence is expected"));
+    if (!sequence)
+        throw nb::python_error();
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence.ptr());
+    path.reserve(static_cast<size_t>(size));
+    for (Py_ssize_t i = 0; i < size; ++i)
+    {
+        PyObject *item = PySequence_Fast_GET_ITEM(sequence.ptr(), i);
+        if (!PyLong_Check(item))
+            throw std::invalid_argument("A tuple or list of integer child indices is expected");
+        const unsigned long index = PyLong_AsUnsignedLong(item);
+        if (PyErr_Occurred())
+            throw nb::python_error();
+        path.push_back(static_cast<std::uint32_t>(index));
+    }
+    return path;
 }
 } // namespace
 
@@ -522,6 +558,44 @@ NB_MODULE(geometry, m)
             return nb::tuple(result);
         });
 
+    nb::class_<ShapeStatistics>(m, "ShapeStatistics", "Statistics collected for a shape and root box.")
+        .def_prop_ro("root_box", [](const ShapeStatistics &statistics) { return statistics.root_box(); })
+        .def_prop_ro("min_vol", [](const ShapeStatistics &statistics) { return statistics.min_vol(); })
+        .def_prop_ro("collection_id", [](const ShapeStatistics &statistics) { return statistics.collection_id(); })
+        .def_prop_ro("table_count", [](const ShapeStatistics &statistics) { return statistics.table_count(); })
+        .def_prop_ro("entry_count", [](const ShapeStatistics &statistics) { return statistics.entry_count(); })
+        .def_prop_ro("model_fingerprint",
+                     [](const ShapeStatistics &statistics) {
+                         const StatisticsKey &key = statistics.key();
+                         char buffer[33];
+                         std::snprintf(buffer, sizeof(buffer), "%016llx%016llx",
+                                       static_cast<unsigned long long>(key.model_hash_a),
+                                       static_cast<unsigned long long>(key.model_hash_b));
+                         return std::string(buffer);
+                     })
+        .def(
+            "get_stat_table",
+            [](const ShapeStatistics &statistics, nb::handle shape_or_path, nb::object path_obj) {
+                if (nb::isinstance<PyShape>(shape_or_path))
+                {
+                    const PyShape &shape = nb::cast<const PyShape &>(shape_or_path);
+                    const NodePath path = as_node_path(path_obj);
+                    size_t nrows = 0;
+                    size_t ncols = 0;
+                    const std::vector<char> table = shape.impl->get_stat_table(&statistics, path, nrows, ncols);
+                    return make_char_array_2d(table, nrows, ncols);
+                }
+                const NodePath path = as_node_path(shape_or_path);
+                size_t ncols = 0;
+                const auto it = statistics.tables().find(path);
+                if (it != statistics.tables().end() && !it->second.entries.empty())
+                    ncols = it->second.entries.begin()->first.size();
+                size_t nrows = 0;
+                const std::vector<char> table = statistics.get_stat_table(path, ncols, nrows);
+                return make_char_array_2d(table, nrows, ncols);
+            },
+            "shape_or_path"_a = nb::none(), "path"_a = nb::none());
+
     nb::class_<PyShape>(m, "Shape", "Shape class")
         .def(
             "__init__",
@@ -624,16 +698,25 @@ NB_MODULE(geometry, m)
             "collect_statistics",
             [](PyShape &shape, nb::handle box, double min_vol) {
                 const Box &box_ref = as_box(box);
-                shape.impl->reset_cache();
-                shape.impl->collect_statistics(box_ref, min_vol);
+                std::shared_ptr<ShapeStatistics> statistics;
+                {
+                    nb::gil_scoped_release release;
+                    statistics = shape.impl->collect_statistics(box_ref, min_vol);
+                }
+                return statistics;
             },
-            "box"_a, "min_vol"_a)
-        .def("get_stat_table", [](const PyShape &shape) {
-            size_t nrows = 0;
-            size_t ncols = 0;
-            const std::vector<char> table = shape.impl->get_stat_table(nrows, ncols);
-            return make_char_array_2d(table, nrows, ncols);
-        });
+            "box"_a, "min_vol"_a, "Collects and caches shape statistics for a root box.")
+        .def(
+            "get_stat_table",
+            [](const PyShape &shape, nb::object statistics_obj, nb::object path_obj) {
+                const ShapeStatistics *statistics = as_statistics(statistics_obj);
+                const NodePath path = as_node_path(path_obj);
+                size_t nrows = 0;
+                size_t ncols = 0;
+                const std::vector<char> table = shape.impl->get_stat_table(statistics, path, nrows, ncols);
+                return make_char_array_2d(table, nrows, ncols);
+            },
+            "statistics"_a = nb::none(), "path"_a = nb::none());
 
     m.attr("ORIGIN") = make_array_1d(ORIGIN_DATA.data(), NDIM);
     m.attr("EX") = make_array_1d(EX_DATA.data(), NDIM);
@@ -641,4 +724,6 @@ NB_MODULE(geometry, m)
     m.attr("EZ") = make_array_1d(EZ_DATA.data(), NDIM);
     m.attr("GLOBAL_BOX") = nb::cast(global_box());
     m.attr("MIN_VOLUME") = MIN_VOLUME;
+    m.def("_clear_statistics_cache", &clear_statistics_cache, "Clears the in-memory statistics cache.");
+    m.def("_statistics_cache_size", &statistics_cache_size, "Number of models in the in-memory statistics cache.");
 }
