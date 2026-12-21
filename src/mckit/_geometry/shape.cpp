@@ -11,6 +11,43 @@
 
 namespace
 {
+/// Base FNV-1a style hash for a single operation code character.
+constexpr std::uint64_t opc_code_hash(char code)
+{
+    std::uint64_t value = 14695981039346656037ull;
+    value ^= static_cast<std::uint8_t>(code);
+    value *= 1099511628211ull;
+    return value;
+}
+
+/// Hash of an operation code; inverted operations are bitwise complements.
+std::uint64_t opc_hash(int opc)
+{
+    switch (opc)
+    {
+    case INTERSECTION:
+        return opc_code_hash('I');
+    case COMPLEMENT:
+        return ~opc_code_hash('S');
+    case EMPTY:
+        return opc_code_hash('E');
+    case UNION:
+        return ~opc_code_hash('I');
+    case IDENTITY:
+        return opc_code_hash('S');
+    case UNIVERSE:
+        return ~opc_code_hash('E');
+    default:
+        return 0;
+    }
+}
+
+/// Python reserves -1 as an error marker for hash values.
+constexpr std::uint64_t canonical_python_hash(std::uint64_t value)
+{
+    return value == static_cast<std::uint64_t>(-1) ? static_cast<std::uint64_t>(-2) : value;
+}
+
 /// Applies the AND operation to strided result codes.
 char geom_intersection(const char *args, size_t n, size_t inc)
 {
@@ -142,6 +179,20 @@ int FinalShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) 
     return n;
 }
 
+std::uint64_t FinalShape::do_hash_value() const
+{
+    const std::uint64_t surface_hash = canonical_python_hash(surf != nullptr ? surf->hash_value() : 0);
+    return opc_ == IDENTITY ? surface_hash : ~surface_hash;
+}
+
+bool FinalShape::do_equals(const Shape &other) const
+{
+    const auto &rhs = static_cast<const FinalShape &>(other);
+    if (surf == nullptr || rhs.surf == nullptr)
+        return surf == rhs.surf;
+    return surf->equals(*rhs.surf);
+}
+
 // --- VoidShape -------------------------------------------------------------
 
 VoidShape::VoidShape(int opc) : Shape(opc)
@@ -157,6 +208,16 @@ int VoidShape::do_test_box(const Box & /*box*/, char /*collect*/, int * /*zero_s
 void VoidShape::do_test_points(size_t npts, const double * /*points*/, char *result) const
 {
     std::fill(result, result + npts, static_cast<char>(opc_ == UNIVERSE ? 1 : -1));
+}
+
+std::uint64_t VoidShape::do_hash_value() const
+{
+    return opc_hash(opc_);
+}
+
+bool VoidShape::do_equals(const Shape & /*other*/) const
+{
+    return true;
 }
 
 // --- CompositeShape --------------------------------------------------------
@@ -223,7 +284,57 @@ int CompositeShape::set_zero_surface_pointers(int n, Surface **zs, uint64_t subd
     return n;
 }
 
+std::uint64_t CompositeShape::do_hash_value() const
+{
+    std::uint64_t value = opc_hash(opc_);
+    for (const Shape *arg : args)
+        value ^= arg != nullptr ? arg->hash_value() : 0;
+    return value;
+}
+
+bool CompositeShape::do_equals(const Shape &other) const
+{
+    const auto &rhs = static_cast<const CompositeShape &>(other);
+    if (args.size() != rhs.args.size())
+        return false;
+    std::vector<bool> matched(rhs.args.size(), false);
+    for (const Shape *arg : args)
+    {
+        bool found = false;
+        for (size_t i = 0; i < rhs.args.size(); ++i)
+        {
+            if (matched[i])
+                continue;
+            const Shape *candidate = rhs.args[i];
+            if ((arg == nullptr && candidate == nullptr) ||
+                (arg != nullptr && candidate != nullptr && arg->equals(*candidate)))
+            {
+                matched[i] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return false;
+    }
+    return true;
+}
+
 // --- Common algorithms -----------------------------------------------------
+
+std::uint64_t Shape::hash_value() const
+{
+    return canonical_python_hash(do_hash_value());
+}
+
+bool Shape::equals(const Shape &other) const
+{
+    if (this == &other)
+        return true;
+    if (opc_ != other.opc_)
+        return false;
+    return do_equals(other);
+}
 
 int Shape::test_box(const Box &box, char collect, int *zero_surfaces, StatisticsCollector *collector)
 {

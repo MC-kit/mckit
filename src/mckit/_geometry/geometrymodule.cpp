@@ -656,6 +656,20 @@ NB_MODULE(geometry, m)
         .def_prop_ro("invert_opc",
                      [](const PyShape &shape) { return std::string(opc_name(invert_opc(shape.impl->opc()))); })
         .def_prop_ro("args", [](const PyShape &shape) { return shape.args; })
+        .def("__hash__",
+             [](const PyShape &shape) -> Py_hash_t {
+                 const Py_hash_t value = static_cast<Py_hash_t>(shape.impl->hash_value());
+                 return value == -1 ? -2 : value;
+             })
+        .def(
+            "__eq__",
+            [](const PyShape &shape, nb::handle other) -> nb::object {
+                if (!nb::isinstance<PyShape>(other))
+                    return nb::not_implemented();
+                const PyShape &rhs = nb::cast<const PyShape &>(other);
+                return nb::bool_(shape.impl->equals(*rhs.impl));
+            },
+            "other"_a)
         .def(
             "test_points",
             [](const PyShape &shape, nb::object points) {

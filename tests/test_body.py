@@ -2588,6 +2588,48 @@ class TestShapeInternals:
         # a hash group repeated twice compared to a group of different size
         assert Shape("I", px, px) != Shape("I", px, px2)
 
+    def test_shape_hash_and_equality(self):
+        """Shape equality ignores argument order and hashes agree with equality."""
+        px, py, pz = _axes()
+        first = Shape("U", Shape("I", px, py), pz)
+        reordered = Shape("U", pz, Shape("I", py, px))
+        assert first == reordered
+        assert hash(first) == hash(reordered)
+
+        nested = Shape("I", px, Shape("U", py, pz))
+        nested_reordered = Shape("I", Shape("U", pz, py), px)
+        assert nested == nested_reordered
+        assert hash(nested) == hash(nested_reordered)
+
+        assert first != Shape("I", Shape("I", px, py), pz)
+        assert first != Shape("U", Shape("I", px, py), py)
+        assert Shape("E") != Shape("R")
+        assert Shape("S", px) != Shape("C", px)
+        assert (Shape("S", px) == object()) is False
+        assert (Shape("S", px) != object()) is True
+
+    def test_shape_hash_uses_complementary_operation_codes(self):
+        """Inverted operations have complementary hashes."""
+        px, py, pz = _axes()
+        assert hash(Shape("R")) == ~hash(Shape("E"))
+        assert hash(Shape("C", px)) == ~hash(Shape("S", px))
+        assert hash(Shape("U", px, py)) == ~hash(Shape("I", px, py))
+        assert hash(Shape("U", px, py, pz)) == ~hash(Shape("I", px, py, pz))
+
+    def test_shape_pickle_and_legacy_state(self):
+        """Shape pickling drops the cached hash but accepts legacy state."""
+        px, py, _pz = _axes()
+        shape = Shape("I", px, py)
+        restored = pass_through_pickle(shape)
+        assert restored == shape
+        assert hash(restored) == hash(shape)
+
+        legacy = Shape.__new__(Shape)
+        opc, args = shape.__getstate__()
+        legacy.__setstate__((opc, args, 123456789))
+        assert legacy == shape
+        assert hash(legacy) == hash(shape)
+
     def test_is_complement_of_halfspaces(self):
         px, py, _pz = _axes()
         assert Shape("C", px).is_complement(Shape("S", px))
@@ -2607,12 +2649,11 @@ class TestShapeInternals:
 
     def test_is_complement_rejects_mismatched_args_numbers(self):
         """Different args numbers reject the complement even with complementary hashes."""
-        # No naturally built pair of shapes has complementary hashes and different
-        # args numbers, so the hash match is forced to exercise the defensive check.
-        px, py, _pz = _axes()
-        shape = Shape("U", Shape("C", px), Shape("C", py))
-        other = Shape("I", px, py, py)
-        other._hash = ~hash(shape)
+        px, py, pz = _axes()
+        shape = Shape("I", px, py)
+        # Duplicated complement cancels out, so the hashes are complementary.
+        other = Shape("U", Shape("C", px), Shape("C", py), Shape("C", pz), Shape("C", pz))
+        assert hash(other) == ~hash(shape)
         assert not shape.is_complement(other)
 
     def test_from_polish_notation_accepts_bodies(self):

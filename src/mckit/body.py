@@ -30,7 +30,7 @@ from mckit.surface import Surface
 from mckit.transformation import Transformation
 
 if TYPE_CHECKING:
-    from typing import Any, ClassVar
+    from typing import Any
 
     from collections.abc import Iterable, Iterator, Sequence
 
@@ -98,15 +98,6 @@ class Shape(_Shape):
             Creates new Shape object by replacing surfaces.
     """
 
-    _opc_hash: ClassVar = {
-        "I": hash("I"),
-        "U": ~hash("I"),
-        "E": hash("E"),
-        "R": ~hash("E"),
-        "S": hash("S"),
-        "C": ~hash("S"),
-    }
-
     def __init__(self, _opc: ShapeOperationCode, *_args: Shape | Surface | Body) -> None:
         """Initialize Shape object.
 
@@ -129,7 +120,6 @@ class Shape(_Shape):
         """
         opc, args = _clean_args(_opc, *_args)
         _Shape.__init__(self, opc, *args)
-        self._calculate_hash(opc, *args)
 
     @property
     def args(self) -> tuple[Shape | Surface, ...]:  # ty: ignore[incompatible-property-override]
@@ -141,12 +131,14 @@ class Shape(_Shape):
         return iter(self.args)
 
     def __getstate__(self):
-        return self.opc, self.args, self._hash
+        return self.opc, self.args
 
     def __setstate__(self, state):
-        opc, args, hash_value = state
+        if len(state) == 3:
+            opc, args, _hash = state
+        else:
+            opc, args = state
         _Shape.__init__(self, opc, *args)
-        self._hash = hash_value
 
     def __repr__(self):
         return f"Shape({self.opc}, {self.args})"
@@ -187,41 +179,6 @@ class Shape(_Shape):
         return words
 
     _get_words = get_words  # old name was private
-
-    def __eq__(self, other) -> bool:
-        if self is other:
-            return True
-        if not isinstance(other, Shape) or self.opc != other.opc:
-            return False
-        if len(self.args) != len(other.args):
-            return False
-        # Argument order is irrelevant, so match equal arguments one by one.
-        unmatched = list(other.args)
-        for arg in self.args:
-            for i, candidate in enumerate(unmatched):
-                if arg == candidate:
-                    del unmatched[i]
-                    break
-            else:
-                return False
-        return not unmatched
-
-    def __hash__(self) -> int:
-        return cast(int, self._hash)
-
-    def _calculate_hash(self, opc, *args) -> None:
-        """Calculates hash value for the object.
-
-        Hash is 'xor' for hash values of all arguments together with opc hash.
-        """
-        if opc == "C":  # C and S can be present only with Surface instance.
-            self._hash = ~hash(args[0])
-        elif opc == "S":
-            self._hash = hash(args[0])
-        else:
-            self._hash = self._opc_hash[opc]
-            for a in args:
-                self._hash ^= hash(a)
 
     def complement(self):
         """Gets complement to the shape.

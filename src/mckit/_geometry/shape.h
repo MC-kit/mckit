@@ -78,6 +78,13 @@ struct Shape
         return nullptr;
     }
 
+    /// Hash value consistent with equality and Python's complementary hash
+    /// convention for inverted operations.
+    std::uint64_t hash_value() const;
+
+    /// Exact content equality. Child order is ignored for composite shapes.
+    bool equals(const Shape &other) const;
+
     /// Tests box location with respect to the shape.
     ///
     /// @return BOX_INSIDE_SHAPE | BOX_CAN_INTERSECT_SHAPE | BOX_OUTSIDE_SHAPE
@@ -158,6 +165,12 @@ struct Shape
     /// Resets the cache of the child objects only.
     virtual void do_reset_cache() = 0;
 
+    /// Computes the raw hash value before Python's reserved -1 normalization.
+    virtual std::uint64_t do_hash_value() const = 0;
+
+    /// Compares shapes with the same operation code.
+    virtual bool do_equals(const Shape &other) const = 0;
+
     int opc_;                 ///< Code of operation applied to arguments (see enum Operation)
     uint64_t last_box_ = 0;   ///< Subdivision code of last tested box
     int last_box_result_ = 0; ///< Result of last test_box call.
@@ -185,6 +198,8 @@ struct FinalShape final : Shape
     void do_test_points(size_t npts, const double *points, char *result) const override;
     void do_reset_cache() override;
     int set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const override;
+    std::uint64_t do_hash_value() const override;
+    bool do_equals(const Shape &other) const override;
 
   public:
     Surface *surf;
@@ -201,6 +216,8 @@ struct VoidShape final : Shape
     void do_reset_cache() override
     {
     }
+    std::uint64_t do_hash_value() const override;
+    bool do_equals(const Shape &other) const override;
 };
 
 /// A union or intersection of child shapes.
@@ -223,6 +240,8 @@ struct CompositeShape final : Shape
     void do_test_points(size_t npts, const double *points, char *result) const override;
     void do_reset_cache() override;
     int set_zero_surface_pointers(int n, Surface **zs, uint64_t subdiv) const override;
+    std::uint64_t do_hash_value() const override;
+    bool do_equals(const Shape &other) const override;
 
   public:
     std::vector<Shape *> args;
