@@ -193,8 +193,6 @@ class Shape(_Shape):
             return True
         if not isinstance(other, Shape) or self.opc != other.opc:
             return False
-        if self.opc in {"E", "R"}:  # empty or whole space
-            return True
         if len(self.args) != len(other.args):
             return False
         # Argument order is irrelevant, so match equal arguments one by one.

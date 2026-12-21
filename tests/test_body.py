@@ -2565,6 +2565,16 @@ class TestShapeInternals:
         statistics = shape.collect_statistics(box, 0.05)
         assert statistics.model_fingerprint == "0167cac66a2af8d3336d2eedf5504a7b"
 
+    def test_empty_and_whole_space_equality(self):
+        """Empty and whole space only equal their own canonical kind."""
+        px, _py, _pz = _axes()
+        surface_shape = Shape("S", px)
+        assert Shape("E") == Shape("E")
+        assert Shape("R") == Shape("R")
+        assert Shape("E") != Shape("R")
+        assert Shape("E") != surface_shape
+        assert Shape("R") != surface_shape
+
     def test_equality_with_mismatched_args_groups(self):
         """Shapes with unequal hash group composition are never equal."""
         px, py, _pz = _axes()
