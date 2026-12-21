@@ -235,6 +235,7 @@ class Shape(_Shape):
         -------
             New shape.
         """
+        # Note: _clean_args reduces Shape tree levels if 'self' is intersection
         return Shape("I", self, *other)
 
     def union(self, *other):
