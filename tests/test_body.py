@@ -2642,10 +2642,31 @@ class TestShapeInternals:
         px, py, pz = _axes()
         shape = Shape("U", Shape("C", px), Shape("C", py))
         assert shape.is_complement(Shape("I", px, py))
+        assert Shape("I", px, py).is_complement(shape)
         # one of the arguments is not complemented
         assert not shape.is_complement(Shape("I", px, px))
         shape_pz = Shape("U", Shape("C", px), Shape("C", pz))
         assert not shape_pz.is_complement(Shape("I", px, py))
+
+    def test_is_complement_of_odd_and_nested_composites(self):
+        """Complement hashes need not be bitwise complements for odd arg counts."""
+        px, py, pz = _axes()
+        intersection = Shape("I", px, py, pz)
+        union = Shape("U", Shape("C", px), Shape("C", py), Shape("C", pz))
+        assert intersection.is_complement(union)
+        assert union.is_complement(intersection)
+
+        nested = Shape("I", Shape("U", px, py), pz)
+        nested_complement = Shape("U", Shape("I", Shape("C", px), Shape("C", py)), Shape("C", pz))
+        assert nested.is_complement(nested_complement)
+        assert nested_complement.is_complement(nested)
+
+    def test_is_complement_respects_argument_multiplicity(self):
+        """Each argument can be matched only once."""
+        px, py, _pz = _axes()
+        shape = Shape("I", px, px)
+        assert shape.is_complement(Shape("U", Shape("C", px), Shape("C", px)))
+        assert not shape.is_complement(Shape("U", Shape("C", px), Shape("C", py)))
 
     def test_is_complement_rejects_mismatched_args_numbers(self):
         """Different args numbers reject the complement even with complementary hashes."""

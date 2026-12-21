@@ -208,22 +208,22 @@ class Shape(_Shape):
         -------
             Test result.
         """
-        if hash(self) != ~hash(other):
-            return False
         if self.opc != other.invert_opc:
             return False
         if len(self.args) != len(other.args):
             return False
         if len(self.args) == 1:
             return self.args[0] == other.args[0]
-        if len(self.args) > 1:
-            for a in cast("tuple[Shape, ...]", self.args):
-                for b in cast("tuple[Shape, ...]", other.args):
-                    if a.is_complement(b):
-                        break
-                else:
-                    return False  # not found complement to `a` in `other` args
-        return True
+        # Match complementing arguments one by one; order is irrelevant.
+        unmatched = list(cast("tuple[Shape, ...]", other.args))
+        for a in cast("tuple[Shape, ...]", self.args):
+            for i, b in enumerate(unmatched):
+                if a.is_complement(b):
+                    del unmatched[i]
+                    break
+            else:
+                return False  # not found complement to `a` in `other` args
+        return not unmatched
 
     def intersection(self, *other: Shape | Surface | Body) -> Shape:
         """Gets intersection with other shape.
