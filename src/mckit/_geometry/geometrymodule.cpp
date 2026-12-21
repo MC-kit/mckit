@@ -427,7 +427,20 @@ NB_MODULE(geometry, m)
                 else
                     surface.set_lcs(Transformation::identity());
             },
-            "transformation"_a, "Set the local coordinate system (None for the global system).");
+            "transformation"_a, "Set the local coordinate system (None for the global system).")
+        .def("__hash__",
+             [](const Surface &surface) -> Py_hash_t {
+                 const Py_hash_t value = static_cast<Py_hash_t>(surface.hash_value());
+                 return value == -1 ? -2 : value;
+             })
+        .def(
+            "__eq__",
+            [](const Surface &surface, nb::handle other) -> nb::object {
+                if (!nb::isinstance<Surface>(other))
+                    return nb::not_implemented();
+                return nb::bool_(surface.equals(nb::cast<const Surface &>(other)));
+            },
+            "other"_a);
 
     nb::class_<Plane, Surface>(m, "Plane", "Plane class")
         .def(

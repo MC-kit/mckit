@@ -2549,6 +2549,22 @@ class TestShapeInternals:
         assert statistics.get_stat_table().shape[1] == 2
         assert statistics.get_stat_table(shape.args[1], (1,)).shape == (0, 1)
 
+    def test_model_fingerprint_is_stable(self):
+        """The model fingerprint hash stream is stable across refactors."""
+        box = Box([0, 0, 0], 4, 4, 4)
+        shape = Shape(
+            "I",
+            create_surface("PX", 0, name=1),
+            create_surface("SO", 1.0, name=2),
+            create_surface("CY", 1.0, name=3),
+            create_surface("KZ", 4, 0.25, name=4),
+            create_surface("TX", 0, 0, 0, 2, 1, 0.5, name=5),
+            create_surface("RCC", -1, 1, -2, 2, 0, 0, 4, name=7),
+            create_surface("BOX", -1, -2, -3, 2, 0, 0, 0, 4, 0, 0, 0, 6, name=8),
+        )
+        statistics = shape.collect_statistics(box, 0.05)
+        assert statistics.model_fingerprint == "0167cac66a2af8d3336d2eedf5504a7b"
+
     def test_equality_with_mismatched_args_groups(self):
         """Shapes with unequal hash group composition are never equal."""
         px, py, _pz = _axes()

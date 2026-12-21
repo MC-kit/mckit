@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from abc import abstractmethod
 from collections.abc import Callable
@@ -21,6 +21,7 @@ from mckit.geometry import Cylinder as _Cylinder
 from mckit.geometry import GQuadratic as _GQuadratic
 from mckit.geometry import Plane as _Plane
 from mckit.geometry import Sphere as _Sphere
+from mckit.geometry import Surface as _GeomSurface
 from mckit.geometry import Torus as _Torus
 
 from . import constants
@@ -29,7 +30,6 @@ from .numeric_format import NumericFormat
 from .printer import pretty_float
 from .transformation import Transformation
 from .utils import (
-    are_equal,
     round_array,
     round_scalar,
     significant_array,
@@ -302,6 +302,15 @@ class Surface(Card, MaybeClose):
 
     __slots__ = ()
 
+    @override
+    def __hash__(self) -> int:
+        return _GeomSurface.__hash__(self)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        result = _GeomSurface.__eq__(self, other)
+        return False if result is NotImplemented else bool(result)
+
     def __init__(
         self,
         name: Name | int | None = None,
@@ -506,7 +515,7 @@ def internalize_ort(v: np.ndarray) -> tuple[np.ndarray, bool]:
 
 
 class RCC(Surface, _RCC):
-    __slots__ = (*SURFACE_SLOTS, "_hash")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(self, center, direction, radius, **options):
         center = np.array(center)
@@ -534,9 +543,6 @@ class RCC(Surface, _RCC):
         _RCC.__init__(self, cyl, plane2, plane3)
         Surface.__init__(self, **options)
         self._sync_lcs()
-        self._hash = hash(cyl) ^ hash(plane2) ^ hash(plane3)
-        if self._transformation is not None:
-            self._hash ^= hash(self._transformation)
 
     def surface(self, number: int):
         args = self.surfaces
@@ -618,25 +624,19 @@ class RCC(Surface, _RCC):
     def round(self) -> Surface:
         raise NotImplementedError
 
-    def __hash__(self) -> int:
-        return self._hash
-
-    def __eq__(self, other) -> bool:
-        if not isinstance(other, RCC):
-            return False
-        return self.surfaces == other.surfaces and self.transformation == other.transformation
-
     def __getstate__(self):
         surf_state = Surface.__getstate__(self)
         args = self.surfaces
-        return args, self._hash, surf_state
+        return args, surf_state
 
     def __setstate__(self, state):
-        args, hash_value, surf_state = state
+        if len(state) == 3:
+            args, _hash, surf_state = state
+        else:
+            args, surf_state = state
         Surface.__setstate__(self, surf_state)
         _RCC.__init__(self, *args)
         self._sync_lcs()
-        self._hash = hash_value
 
     def copy(self):
         center, direction, radius = self.get_params()
@@ -656,7 +656,7 @@ class RCC(Surface, _RCC):
 class BOX(Surface, _BOX):
     """Macrobody BOX surface."""
 
-    __slots__ = (*SURFACE_SLOTS, "_hash")
+    __slots__ = SURFACE_SLOTS
 
     def __init__(self, center, dir_x, dir_y, dir_z, **options):
         dir_x = np.array(dir_x)
@@ -696,11 +696,6 @@ class BOX(Surface, _BOX):
         _BOX.__init__(self, surf1, surf2, surf3, surf4, surf5, surf6)
         Surface.__init__(self, **options)
         self._sync_lcs()
-        self._hash = (
-            hash(surf1) ^ hash(surf2) ^ hash(surf3) ^ hash(surf4) ^ hash(surf5) ^ hash(surf6)
-        )
-        if self._transformation is not None:
-            self._hash ^= hash(self._transformation)
 
     def apply_transformation(self) -> BOX:
         tr = self.transformation
@@ -731,16 +726,6 @@ class BOX(Surface, _BOX):
         if 1 <= number <= len(args):
             return args[number - 1]
         raise ValueError(f"There is no such surface in macrobody: {number}")
-
-    def __hash__(self):
-        return self._hash
-
-    def __eq__(self, other):
-        if not isinstance(other, BOX):
-            return False
-        args_this = self.surfaces
-        args_other = other.surfaces
-        return args_this == args_other and self.transformation == other.transformation
 
     @staticmethod
     def _get_plane_intersection(s1, s2, s3) -> npt.NDArray[np.float64]:
@@ -813,14 +798,16 @@ class BOX(Surface, _BOX):
     def __getstate__(self):
         surf_state = Surface.__getstate__(self)
         args = self.surfaces
-        return args, self._hash, surf_state
+        return args, surf_state
 
     def __setstate__(self, state):
-        args, hash_value, surf_state = state
+        if len(state) == 3:
+            args, _hash, surf_state = state
+        else:
+            args, surf_state = state
         Surface.__setstate__(self, surf_state)
         _BOX.__init__(self, *args)
         self._sync_lcs()
-        self._hash = hash_value
 
     def copy(self):
         center, dir_x, dir_y, dir_z = self.get_params()
@@ -863,7 +850,6 @@ class Plane(Surface, _Plane):
         Surface.__init__(self, **options)
         _Plane.__init__(self, v, k)
         self._sync_lcs()
-        # self._hash = compute_hash(self._k, self._v, self.transformation)
 
     def round(self):
         result = self.apply_transformation()
@@ -986,22 +972,6 @@ class Plane(Surface, _Plane):
             (other._k, other._v, other.transformation),
         )
 
-    def __hash__(self):
-        result = hash(self._get_k())
-        for v in self._get_v():
-            result ^= hash(v)
-        return result
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if not isinstance(other, Plane):
-            return False
-        return are_equal(
-            (self._k, self._v, self.transformation),
-            (other._k, other._v, other.transformation),
-        )
-
     def __getstate__(self):
         return self._v, self._k, Surface.__getstate__(self)
 
@@ -1087,20 +1057,6 @@ class Sphere(Surface, _Sphere):
         _Sphere.__init__(instance, self._center, self._radius)
         instance._sync_lcs()
         return instance
-
-    def __hash__(self):
-        result = hash(self._get_radius())
-        for c in self._get_center():
-            result ^= hash(c)
-        return result
-
-    def __eq__(self, other):
-        if not isinstance(other, Sphere):
-            return False
-        for x, y in zip(self._get_center(), other._get_center(), strict=False):
-            if x != y:
-                return False
-        return self._get_radius() == other._get_radius()
 
     def __repr__(self):
         return f"Sphere({self._center}, {self._radius}, {self._extra or ''})"
@@ -1251,27 +1207,6 @@ class Cylinder(Surface, _Cylinder):
 
     def __repr__(self) -> str:
         return f"Cylinder({self._pt}, {self._axis}, {self._radius}, {self._extra or ''})"
-
-    def __hash__(self) -> int:
-        result = hash(self._get_radius())
-        for c in self._get_pt():
-            result ^= hash(c)
-        for a in self._get_axis():
-            result ^= hash(a)
-        return result
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if not isinstance(other, Cylinder):
-            return False
-        for x, y in zip(self._get_pt(), other._get_pt(), strict=False):
-            if x != y:
-                return False
-        for x, y in zip(self._get_axis(), other._get_axis(), strict=False):
-            if x != y:
-                return False
-        return self._get_radius() == other._get_radius()
 
     def is_close_to(
         self,
@@ -1514,30 +1449,6 @@ class Cone(Surface, _Cone):
         _Cone.__init__(self, apex, axis, t2, sheet)
         self._sync_lcs()
 
-    def __hash__(self):
-        result = hash(self._get_t2()) ^ hash(self._sheet)
-        for c in self._get_apex():
-            result ^= hash(c)
-        for a in self._get_axis():
-            result ^= hash(a)
-        return result
-
-    def __eq__(self, other):
-        # noinspection DuplicatedCode
-        if self is other:
-            return True
-
-        if not isinstance(other, Cone):
-            return False
-
-        for x, y in zip(self._get_apex(), other._get_apex(), strict=False):
-            if x != y:
-                return False
-        for x, y in zip(self._get_axis(), other._get_axis(), strict=False):
-            if x != y:
-                return False
-        return self._get_t2() == other._get_t2() and self._sheet == other._sheet
-
     def _get_axis(self):
         return self._axis
 
@@ -1696,25 +1607,6 @@ class GQuadratic(Surface, _GQuadratic):
         instance._sync_lcs()
         return instance
 
-    def __hash__(self) -> int:
-        result = hash(self._get_k())
-        for v in self._get_v():
-            result ^= hash(v)
-        for x in self._get_m().ravel():
-            result ^= hash(x)
-        return result
-
-    def __eq__(self, other) -> bool:
-        if not isinstance(other, GQuadratic):
-            return False
-        for x, y in zip(self._get_v(), other._get_v(), strict=False):
-            if x != y:
-                return False
-        for x, y in zip(self._get_m().ravel(), other._get_m().ravel(), strict=False):
-            if x != y:
-                return False
-        return self._get_k() == other._get_k()
-
     def _get_m(self) -> np.ndarray:
         return self._m
 
@@ -1864,29 +1756,6 @@ class Torus(Surface, _Torus):
         _Torus.__init__(instance, self._center, self._axis, self._R, self._a, self._b)
         instance._sync_lcs()
         return instance
-
-    def __hash__(self):
-        result = hash(self._get_r()) ^ hash(self._get_a()) ^ hash(self._get_b())
-        for c in self._get_center():
-            result ^= hash(c)
-        for a in self._get_axis():
-            result ^= hash(a)
-        return result
-
-    def __eq__(self, other):
-        if not isinstance(other, Torus):
-            return False
-        for x, y in zip(self._get_center(), other._get_center(), strict=False):
-            if x != y:
-                return False
-        for x, y in zip(self._get_axis(), other._get_axis(), strict=False):
-            if x != y:
-                return False
-        return (
-            self._get_r() == other._get_r()
-            and self._get_a() == other._get_a()
-            and self._get_b() == other._get_b()
-        )
 
     def _get_axis(self):
         return self._axis

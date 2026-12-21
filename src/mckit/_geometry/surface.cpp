@@ -196,6 +196,13 @@ std::array<Plane *, BOX_PLANE_NUM> to_plane_array(std::span<Plane *, BOX_PLANE_N
         result[i] = planes[i];
     return result;
 }
+
+template <typename T> bool same_surface_ptr(const T *left, const T *right)
+{
+    if (left == nullptr || right == nullptr)
+        return left == right;
+    return left->equals(*right);
+}
 } // namespace
 
 Plane::Plane(std::span<const double, NDIM> norm, double offset) : Surface(), norm(to_array(norm)), offset(offset)
@@ -243,6 +250,162 @@ Torus::Torus(std::span<const double, NDIM> center, std::span<const double, NDIM>
 GQuadratic::GQuadratic(std::span<const double, NDIM * NDIM> m, std::span<const double, NDIM> v, double k, double factor)
     : Surface(), m(to_array(m)), v(to_array(v)), k(k), factor(factor)
 {
+}
+
+SurfaceKind Plane::kind() const
+{
+    return SurfaceKind::Plane;
+}
+
+void Plane::hash_params(Hasher &hasher) const
+{
+    hasher.add_doubles(norm);
+    hasher.add_double(offset);
+}
+
+bool Plane::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const Plane &>(other);
+    return norm == rhs.norm && offset == rhs.offset;
+}
+
+SurfaceKind Sphere::kind() const
+{
+    return SurfaceKind::Sphere;
+}
+
+void Sphere::hash_params(Hasher &hasher) const
+{
+    hasher.add_doubles(center);
+    hasher.add_double(radius);
+}
+
+bool Sphere::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const Sphere &>(other);
+    return center == rhs.center && radius == rhs.radius;
+}
+
+SurfaceKind Cylinder::kind() const
+{
+    return SurfaceKind::Cylinder;
+}
+
+void Cylinder::hash_params(Hasher &hasher) const
+{
+    hasher.add_doubles(point);
+    hasher.add_doubles(axis);
+    hasher.add_double(radius);
+}
+
+bool Cylinder::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const Cylinder &>(other);
+    return point == rhs.point && axis == rhs.axis && radius == rhs.radius;
+}
+
+SurfaceKind Cone::kind() const
+{
+    return SurfaceKind::Cone;
+}
+
+void Cone::hash_params(Hasher &hasher) const
+{
+    hasher.add_doubles(apex);
+    hasher.add_doubles(axis);
+    hasher.add_double(ta);
+    hasher.add_u64(static_cast<std::uint64_t>(static_cast<std::uint32_t>(sheet)));
+}
+
+bool Cone::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const Cone &>(other);
+    return apex == rhs.apex && axis == rhs.axis && ta == rhs.ta && sheet == rhs.sheet;
+}
+
+SurfaceKind Torus::kind() const
+{
+    return SurfaceKind::Torus;
+}
+
+void Torus::hash_params(Hasher &hasher) const
+{
+    hasher.add_doubles(center);
+    hasher.add_doubles(axis);
+    hasher.add_double(radius);
+    hasher.add_double(a);
+    hasher.add_double(b);
+    hasher.add_byte(static_cast<std::uint8_t>(degenerate));
+    for (const coords &point : specpts)
+        hasher.add_doubles(point);
+}
+
+bool Torus::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const Torus &>(other);
+    return center == rhs.center && axis == rhs.axis && radius == rhs.radius && a == rhs.a && b == rhs.b &&
+           degenerate == rhs.degenerate && specpts == rhs.specpts;
+}
+
+SurfaceKind GQuadratic::kind() const
+{
+    return SurfaceKind::GQuadratic;
+}
+
+void GQuadratic::hash_params(Hasher &hasher) const
+{
+    hasher.add_doubles(m);
+    hasher.add_doubles(v);
+    hasher.add_double(k);
+    hasher.add_double(factor);
+}
+
+bool GQuadratic::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const GQuadratic &>(other);
+    return m == rhs.m && v == rhs.v && k == rhs.k && factor == rhs.factor;
+}
+
+SurfaceKind RCC::kind() const
+{
+    return SurfaceKind::RCC;
+}
+
+void RCC::hash_params(Hasher &hasher) const
+{
+    if (cyl != nullptr)
+        cyl->hash(hasher);
+    if (top != nullptr)
+        top->hash(hasher);
+    if (bot != nullptr)
+        bot->hash(hasher);
+}
+
+bool RCC::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const RCC &>(other);
+    return same_surface_ptr(cyl, rhs.cyl) && same_surface_ptr(top, rhs.top) && same_surface_ptr(bot, rhs.bot);
+}
+
+SurfaceKind BOX::kind() const
+{
+    return SurfaceKind::BOX;
+}
+
+void BOX::hash_params(Hasher &hasher) const
+{
+    for (const Plane *plane : planes)
+        if (plane != nullptr)
+            plane->hash(hasher);
+}
+
+bool BOX::equals_params(const Surface &other) const
+{
+    const auto &rhs = static_cast<const BOX &>(other);
+    for (size_t i = 0; i < BOX_PLANE_NUM; ++i)
+        if (!same_surface_ptr(planes[i], rhs.planes[i]))
+            return false;
+    return true;
 }
 
 void surface_test_points(const Surface *surf, size_t npts, const double *points, char *result)

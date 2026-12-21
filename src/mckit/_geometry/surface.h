@@ -3,6 +3,7 @@
 
 #include "box.h"
 #include "common.h"
+#include "hash.h"
 #include "transformation.h"
 #include "vecops.h"
 #include <array>
@@ -22,6 +23,19 @@ typedef struct Torus Torus;
 typedef struct GQuadratic GQuadratic;
 typedef struct RCC RCC;
 typedef struct BOX BOX;
+
+/// Concrete surface kind tags (also used in hashing).
+enum class SurfaceKind : std::uint8_t
+{
+    Plane = 0x01,
+    Sphere = 0x02,
+    Cylinder = 0x03,
+    Cone = 0x04,
+    Torus = 0x05,
+    GQuadratic = 0x06,
+    RCC = 0x30,
+    BOX = 0x31,
+};
 
 /// Base class of all surfaces.
 ///
@@ -46,6 +60,38 @@ struct Surface
     {
         lcs_ = tr;
         reset_cache();
+    }
+
+    /// Concrete surface kind.
+    virtual SurfaceKind kind() const = 0;
+
+    /// Adds the surface content (kind, parameters and local coordinate
+    /// system) to @p hasher.
+    void hash(Hasher &hasher) const
+    {
+        hasher.add_byte(static_cast<std::uint8_t>(kind()));
+        hash_params(hasher);
+        lcs_.hash(hasher);
+    }
+
+    /// Standalone hash value consistent with @ref equals.
+    std::uint64_t hash_value() const
+    {
+        Hasher hasher;
+        hash(hasher);
+        return hasher.a ^ (hasher.b * 0x9e3779b97f4a7c15ull);
+    }
+
+    /// Exact content equality, including the local coordinate system.
+    bool equals(const Surface &other) const
+    {
+        if (this == &other)
+            return true;
+        if (kind() != other.kind())
+            return false;
+        if (!lcs_.equals(other.lcs_))
+            return false;
+        return equals_params(other);
     }
 
     /// The local coordinate system in which this surface is specified.
@@ -132,6 +178,12 @@ struct Surface
     ///        nullptr.
     virtual double func_local(unsigned int n, const double *x, double *grad) const = 0;
 
+    /// Adds concrete surface parameters (without the kind tag and lcs) to @p hasher.
+    virtual void hash_params(Hasher &hasher) const = 0;
+
+    /// Compares concrete surface parameters; @p other has the same kind and lcs.
+    virtual bool equals_params(const Surface &other) const = 0;
+
     /// Local coordinate system; identity when the surface is global.
     Transformation lcs_ = Transformation::identity();
 
@@ -163,9 +215,13 @@ struct Plane : Surface
     const coords norm;
     const double offset;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 struct Sphere : Surface
@@ -175,9 +231,13 @@ struct Sphere : Surface
     const coords center;
     const double radius;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 struct Cylinder : Surface
@@ -188,9 +248,13 @@ struct Cylinder : Surface
     const coords axis;
     const double radius;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 struct Cone : Surface
@@ -202,9 +266,13 @@ struct Cone : Surface
     const double ta;
     const int sheet;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 struct Torus : Surface
@@ -219,9 +287,13 @@ struct Torus : Surface
     const char degenerate;
     const std::array<coords, 2> specpts; ///< Special points, if present.
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 struct GQuadratic : Surface
@@ -233,8 +305,12 @@ struct GQuadratic : Surface
     const double k;
     const double factor;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 /// Right circular cylinder macrobody: a cylinder clipped by two planes.
@@ -246,9 +322,13 @@ struct RCC : Surface
     Plane *const top;
     Plane *const bot;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 /// Box macrobody: an intersection of six planes.
@@ -258,9 +338,13 @@ struct BOX : Surface
 
     const std::array<Plane *, BOX_PLANE_NUM> planes;
 
+    SurfaceKind kind() const override;
+
   protected:
     double func_local(unsigned int n, const double *x, double *grad) const override;
     bool is_box_test_conclusive(int &sign, const Box &box) const override;
+    void hash_params(Hasher &hasher) const override;
+    bool equals_params(const Surface &other) const override;
 };
 
 // Methods //

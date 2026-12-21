@@ -90,6 +90,7 @@ add_library(
     src/mckit/_geometry/stats.cpp
     src/mckit/_geometry/transformation.cpp
     src/mckit/_geometry/stats.h
+    src/mckit/_geometry/hash.h
     src/mckit/_geometry/rand.h
     src/mckit/_geometry/vecops.h
 )

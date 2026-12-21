@@ -1,137 +1,15 @@
 #include "stats.h"
 
 #include <atomic>
-#include <bit>
-#include <cmath>
 #include <cstdint>
 #include <utility>
 
+#include "hash.h"
 #include "shape.h"
 #include "surface.h"
 
 namespace
 {
-std::uint64_t double_bits(double value)
-{
-    if (value == 0.0)
-        value = 0.0; // collapse -0.0 to +0.0
-    if (std::isnan(value))
-        return 0x7ff8000000000000ull; // canonical quiet NaN
-    return std::bit_cast<std::uint64_t>(value);
-}
-
-/// Small deterministic 128-bit-ish hasher for model fingerprints.
-struct Hasher
-{
-    std::uint64_t a = 14695981039346656037ull;
-    std::uint64_t b = 0x9e3779b97f4a7c15ull;
-
-    void add_byte(std::uint8_t byte)
-    {
-        a ^= byte;
-        a *= 1099511628211ull;
-        b ^= static_cast<std::uint64_t>(byte) + 0x9e3779b97f4a7c15ull + (b << 6) + (b >> 2);
-    }
-
-    void add_u64(std::uint64_t value)
-    {
-        for (int i = 0; i < 8; ++i)
-            add_byte(static_cast<std::uint8_t>((value >> (8 * i)) & 0xffu));
-    }
-
-    void add_double(double value)
-    {
-        add_u64(double_bits(value));
-    }
-
-    template <size_t N> void add_doubles(const std::array<double, N> &values)
-    {
-        for (double value : values)
-            add_double(value);
-    }
-};
-
-void hash_transformation(const Transformation &tr, Hasher &hasher)
-{
-    hasher.add_byte(0x54);
-    hasher.add_doubles(tr.u);
-    hasher.add_doubles(tr.t);
-    hasher.add_byte(static_cast<std::uint8_t>(tr.is_identity_rotation ? 1 : 0));
-}
-
-void hash_surface(const Surface &surface, Hasher &hasher)
-{
-    if (const auto *rcc = dynamic_cast<const RCC *>(&surface))
-    {
-        hasher.add_byte(0x30);
-        hash_surface(*rcc->cyl, hasher);
-        hash_surface(*rcc->top, hasher);
-        hash_surface(*rcc->bot, hasher);
-        hash_transformation(surface.lcs(), hasher);
-        return;
-    }
-    if (const auto *box = dynamic_cast<const BOX *>(&surface))
-    {
-        hasher.add_byte(0x31);
-        for (const Plane *plane : box->planes)
-            hash_surface(*plane, hasher);
-        hash_transformation(surface.lcs(), hasher);
-        return;
-    }
-    if (const auto *plane = dynamic_cast<const Plane *>(&surface))
-    {
-        hasher.add_byte(0x01);
-        hasher.add_doubles(plane->norm);
-        hasher.add_double(plane->offset);
-    }
-    else if (const auto *sphere = dynamic_cast<const Sphere *>(&surface))
-    {
-        hasher.add_byte(0x02);
-        hasher.add_doubles(sphere->center);
-        hasher.add_double(sphere->radius);
-    }
-    else if (const auto *cylinder = dynamic_cast<const Cylinder *>(&surface))
-    {
-        hasher.add_byte(0x03);
-        hasher.add_doubles(cylinder->point);
-        hasher.add_doubles(cylinder->axis);
-        hasher.add_double(cylinder->radius);
-    }
-    else if (const auto *cone = dynamic_cast<const Cone *>(&surface))
-    {
-        hasher.add_byte(0x04);
-        hasher.add_doubles(cone->apex);
-        hasher.add_doubles(cone->axis);
-        hasher.add_double(cone->ta);
-        hasher.add_u64(static_cast<std::uint64_t>(static_cast<std::uint32_t>(cone->sheet)));
-    }
-    else if (const auto *torus = dynamic_cast<const Torus *>(&surface))
-    {
-        hasher.add_byte(0x05);
-        hasher.add_doubles(torus->center);
-        hasher.add_doubles(torus->axis);
-        hasher.add_double(torus->radius);
-        hasher.add_double(torus->a);
-        hasher.add_double(torus->b);
-        hasher.add_byte(static_cast<std::uint8_t>(torus->degenerate));
-        for (const coords &point : torus->specpts)
-            hasher.add_doubles(point);
-    }
-    else if (const auto *gq = dynamic_cast<const GQuadratic *>(&surface))
-    {
-        hasher.add_byte(0x06);
-        hasher.add_doubles(gq->m);
-        hasher.add_doubles(gq->v);
-        hasher.add_double(gq->k);
-        hasher.add_double(gq->factor);
-    }
-    else
-    {
-        hasher.add_byte(0xff);
-    }
-    hash_transformation(surface.lcs(), hasher);
-}
-
 void hash_shape(const Shape &shape, Hasher &hasher)
 {
     hasher.add_u64(static_cast<std::uint64_t>(shape.opc()));
@@ -141,7 +19,7 @@ void hash_shape(const Shape &shape, Hasher &hasher)
     if (const Surface *surface = shape.surface())
     {
         hasher.add_byte(1);
-        hash_surface(*surface, hasher);
+        surface->hash(hasher);
     }
     else
     {

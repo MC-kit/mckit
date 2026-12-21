@@ -207,6 +207,21 @@ bool Transformation::is_identity() const
     return is_identity_rotation && t[0] == 0.0 && t[1] == 0.0 && t[2] == 0.0;
 }
 
+void Transformation::hash(Hasher &hasher) const
+{
+    hasher.add_byte(0x54);
+    hasher.add_doubles(u);
+    hasher.add_doubles(t);
+    hasher.add_byte(static_cast<std::uint8_t>(is_identity_rotation ? 1 : 0));
+}
+
+bool Transformation::equals(const Transformation &other) const
+{
+    if (this == &other)
+        return true;
+    return u == other.u && t == other.t && is_identity_rotation == other.is_identity_rotation;
+}
+
 std::pair<coords, double> Transformation::apply2plane(coords_span v, double k) const
 {
     const coords rotated = mat_vec(u, v);

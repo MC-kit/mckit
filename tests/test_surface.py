@@ -4317,3 +4317,114 @@ def test_surface_rejects_non_positive_geometric_parameters(factory, message):
 def test_create_surface_rejects_non_positive_geometric_parameters(kind, params, message):
     with pytest.raises(ValueError, match=message):
         create_surface(kind, *params)
+
+
+_SURFACE_FACTORIES = [
+    lambda **options: Plane([1, 0, 0], 0.5, **options),
+    lambda **options: Sphere([0, 0, 0], 1.0, **options),
+    lambda **options: Cylinder([0, 0, 0], [0, 0, 1], 2.0, **options),
+    lambda **options: Cone([0, 0, 0], [0, 0, 1], 0.25, **options),
+    lambda **options: GQuadratic([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 1], 1.0, **options),
+    lambda **options: Torus([0, 0, 0], [0, 0, 1], 2.0, 1.0, 0.5, **options),
+    lambda **options: RCC([0, 0, 0], [2, 0, 0], 1.0, **options),
+    lambda **options: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2], **options),
+]
+_SURFACE_FACTORY_IDS = ["plane", "sphere", "cylinder", "cone", "gq", "torus", "rcc", "box"]
+
+
+@pytest.mark.parametrize("factory", _SURFACE_FACTORIES, ids=_SURFACE_FACTORY_IDS)
+def test_surface_hash_eq_contract(factory):
+    first = factory()
+    second = factory()
+    assert first == second
+    assert hash(first) == hash(second)
+
+    transformed = factory(transform=_tr_1)
+    same_transformed = factory(transform=_tr_1)
+    assert transformed == same_transformed
+    assert hash(transformed) == hash(same_transformed)
+    assert first != transformed
+    assert (first == transformed) is False
+
+    delayed = factory()
+    delayed.transformation = _tr_1
+    assert delayed == transformed
+    assert hash(delayed) == hash(transformed)
+
+
+@pytest.mark.parametrize("factory", _SURFACE_FACTORIES, ids=_SURFACE_FACTORY_IDS)
+def test_surface_hash_ignores_metadata(factory):
+    plain = factory()
+    named = factory(name=7, modifier="*")
+    assert plain == named
+    assert hash(plain) == hash(named)
+
+
+@pytest.mark.parametrize("factory", _SURFACE_FACTORIES, ids=_SURFACE_FACTORY_IDS)
+def test_surface_identity_transformation_matches_none(factory):
+    plain = factory()
+    identity = factory(transform=Transformation())
+    assert plain == identity
+    assert hash(plain) == hash(identity)
+
+
+@pytest.mark.parametrize("factory", _SURFACE_FACTORIES, ids=_SURFACE_FACTORY_IDS)
+def test_surface_eq_non_surface(factory):
+    surface = factory()
+    other = object()
+    assert (surface == other) is False
+    assert (surface != other) is True
+
+
+@pytest.mark.parametrize("factory", _SURFACE_FACTORIES, ids=_SURFACE_FACTORY_IDS)
+def test_surface_hash_eq_pickle_round_trip(factory, transform):
+    surface = factory(transform=transform)
+    restored = pass_through_pickle(surface)
+    assert restored == surface
+    assert hash(restored) == hash(surface)
+
+
+def test_surface_transformation_identity_flag_affects_hash_eq():
+    near_identity = Transformation(rotation=[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 + 2e-16])
+    plain = Plane([1.0, 0.0, 0.0], 0.5)
+    transformed = Plane([1.0, 0.0, 0.0], 0.5, transform=near_identity)
+    assert np.array_equal(transformed.transformation._u, np.eye(3))
+    assert not near_identity._identity
+    assert transformed != plain
+    assert (transformed == plain) is False
+    assert hash(transformed) != hash(plain)
+
+
+def test_surface_zero_sign_does_not_affect_hash_eq():
+    positive = Plane([1.0, 0.0, 0.0], 0.0)
+    negative = Plane([1.0, 0.0, 0.0], -0.0)
+    assert positive == negative
+    assert hash(positive) == hash(negative)
+
+
+def test_macrobody_children_participate_in_equality():
+    rcc = RCC([0, 0, 0], [2, 0, 0], 1.0)
+    rcc_other_radius = RCC([0, 0, 0], [2, 0, 0], 1.5)
+    assert rcc != rcc_other_radius
+    assert (rcc == rcc_other_radius) is False
+
+    box = BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2])
+    box_other_size = BOX([-1, -1, -1], [3, 0, 0], [0, 2, 0], [0, 0, 2])
+    assert box != box_other_size
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: RCC([0, 0, 0], [2, 0, 0], 1.0),
+        lambda: BOX([-1, -1, -1], [2, 0, 0], [0, 2, 0], [0, 0, 2]),
+    ],
+    ids=["rcc", "box"],
+)
+def test_macrobody_accepts_legacy_pickle_state_with_hash(factory):
+    surface = factory()
+    args, surf_state = surface.__getstate__()
+    restored = type(surface).__new__(type(surface))
+    restored.__setstate__((args, 123456789, surf_state))
+    assert restored == surface
+    assert hash(restored) == hash(surface)

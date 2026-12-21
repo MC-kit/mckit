@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "common.h"
+#include "hash.h"
 #include "vecops.h"
 
 /// Rigid coordinate transformation: rotation followed by translation.
@@ -64,6 +65,12 @@ struct Transformation
 
     /// True when the transformation leaves every point unchanged.
     bool is_identity() const;
+
+    /// Adds the transformation content to @p hasher.
+    void hash(Hasher &hasher) const;
+
+    /// Exact content equality (rotation matrix, translation and identity flag).
+    bool equals(const Transformation &other) const;
 
     std::pair<coords, double> apply2plane(coords_span v, double k) const;
 
