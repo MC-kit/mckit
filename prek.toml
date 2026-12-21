@@ -50,7 +50,7 @@ exclude = 'data|\.ipynb$'
 
 [[repos]]
 repo = "https://github.com/astral-sh/ty-pre-commit"
-rev = "v0.0.112" # ty version.
+rev = "v1.5.0" # ty version.
 
 [[repos.hooks]]
 id = "ty"
@@ -75,7 +75,7 @@ args = ["--pytest-test-first"]
 
 [[repos]]
 repo = "https://github.com/python-jsonschema/check-jsonschema"
-rev = "0.37.4"
+rev = "0.40.0"
 
 [[repos.hooks]]
 id = "check-dependabot"
@@ -89,28 +89,28 @@ id = "check-readthedocs"
 
 [[repos]]
 repo = "https://github.com/tox-dev/pyproject-fmt"
-rev = "v2.26.0"
+rev = "v2.31.6"
 
 [[repos.hooks]]
 id = "pyproject-fmt"
 
 [[repos]]
 repo = "https://github.com/fredrikaverpil/creosote"
-rev = "v5.2.0"
+rev = "v5.3.1"
 
 [[repos.hooks]]
 id = "creosote"
 
 [[repos]]
 repo = "https://github.com/astral-sh/uv-pre-commit"
-rev = "0.12.1"
+rev = "0.14.0"
 
 [[repos.hooks]]
 id = "uv-lock"
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "v0.16.1"
+rev = "v0.17.8"
 
 [[repos.hooks]]
 id = "ruff-check"
@@ -123,7 +123,7 @@ exclude = "^notebooks|^extern|ipynb$"
 
 [[repos]]
 repo = "https://github.com/shellcheck-py/shellcheck-py"
-rev = "v0.11.0.1"
+rev = "v0.12.0.1"
 
 [[repos.hooks]]
 id = "shellcheck"
@@ -141,7 +141,7 @@ id = "check-useless-excludes"
 
 [[repos]]
 repo = "https://github.com/BlankSpruce/gersemi-pre-commit"
-rev = "0.29.2"
+rev = "0.30.0"
 
 [[repos.hooks]]
 id = "gersemi"
@@ -149,7 +149,7 @@ name = "Format CMake files"
 
 [[repos]]
 repo = "https://github.com/pre-commit/mirrors-clang-format"
-rev = "v22.1.8"
+rev = "v23.1.8"
 
 [[repos.hooks]]
 id = "clang-format"
