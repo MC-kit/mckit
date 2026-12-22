@@ -152,30 +152,30 @@ module = [ "tomllib" ]
 allow_redefinition = true
 disable_error_code = "no-redef"
 
-[tool.coverage.run]
-source = [ "src" ]
-omit = [ "**/__init__.py", "*_tab.py", "tools/*.py" ]
-branch = true
-parallel = true
 [tool.coverage.paths]
 source = [ "src" ]
 [tool.coverage.report]
-fail_under = 98  # TODO dvp: increase limit to 100 with code maturing
-omit = [ "**/__init__.py", "**/types.py", "*_tab.py" ]
 exclude_lines = [
   "def __repr__",
   "if __name__ == .__main__.:",
   "if 0:",
-  "if self.debug",
   "if TYPE_CHECKING:",
+  "if self.debug",
   "pragma: no cover",
   "raise AssertionError",
   "raise NotImplementedError",
 ]
-skip_covered = true
-show_missing = true
-sort = "Cover"
+fail_under = 98  # TODO dvp: increase limit to 100 with code maturing
 ignore_errors = true
+omit = [ "**/__init__.py", "**/types.py", "*_tab.py" ]
+show_missing = true
+skip_covered = true
+sort = "Cover"
+[tool.coverage.run]
+branch = true
+omit = [ "**/__init__.py", "tools/*.py" ]
+parallel = true
+source = [ "src" ]
 
 [tool.marimo.runtime]
 pythonpath = [ "notebooks", "notebooks/nb_common" ]
@@ -189,7 +189,7 @@ deps-file = "pyproject.toml"
 exclude-deps = [ "regex" ]
 paths = [ "adhoc", "src", "notebooks/dvp" ]
 sections = [ "project.dependencies" ]
-venvs = [ ".venv", ".pixi/envs/analyze", ".pixi/envs/default", ".pixi/envs/docs" ]
+venvs = [ ".venv" ]
 
 [tool.rstcheck]
 ignore_messages = '(Unknown directive type \"cyclopts|todo|(auto(module|class|function))\"\.)'
