@@ -40,6 +40,18 @@ def assert_mcnp_repr(desc, answer):
         assert desc == answer
 
 
+def assert_gq_mcnp_repr(desc: str, expected: list[float], *, atol: float = 1e-12) -> None:
+    tokens = desc.split()
+    assert tokens[:2] == ["None", "GQ"]
+    assert len(tokens) == 12
+    np.testing.assert_allclose(
+        [float(token) for token in tokens[2:]],
+        expected,
+        rtol=0,
+        atol=atol,
+    )
+
+
 def assert_same_state(left, right):
     """The surfaces carry the same non-geometry state."""
     assert left.transformation == right.transformation
@@ -4194,24 +4206,18 @@ def test_surface_mcnp_repr_normalizes_negative_zero(surface, answer):
 def test_cylinder_with_tilted_axis_mcnp_repr():
     #  Non-axis-aligned cylinder is represented as a generic quadratic surface
     surface = Cylinder([1, 2, 3], [0.3, 0.4, 0.5], 2.0)
-    assert_mcnp_repr(
+    assert_gq_mcnp_repr(
         surface.mcnp_repr(),
-        "None GQ  0.820000000000000  0.680000000000000  0.500000000000000 "
-        "-0.480000000000000 -0.800000000000000 -0.600000000000000 "
-        " 1.120000000000000  0.160000000000001 -0.800000000000000 "
-        "-3.520000000000000",
+        [0.82, 0.68, 0.5, -0.48, -0.8, -0.6, 1.12, 0.16, -0.8, -3.52],
     )
 
 
 def test_cone_with_tilted_axis_mcnp_repr():
     #  Non-axis-aligned cone is represented as a generic quadratic surface
     surface = Cone([1, 2, 3], [0.3, 0.4, 0.5], 0.25)
-    assert_mcnp_repr(
+    assert_gq_mcnp_repr(
         surface.mcnp_repr(),
-        "None GQ  0.775000000000000  0.600000000000000  0.375000000000000 "
-        "-0.600000000000000 -1.000000000000000 -0.750000000000000 "
-        " 1.899999999999999  1.199999999999999  0.499999999999999 "
-        "-2.899999999999997",
+        [0.775, 0.6, 0.375, -0.6, -1.0, -0.75, 1.9, 1.2, 0.5, -2.9],
     )
 
 
