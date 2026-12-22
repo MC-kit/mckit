@@ -152,30 +152,30 @@ module = [ "tomllib" ]
 allow_redefinition = true
 disable_error_code = "no-redef"
 
+[tool.coverage.run]
+source = [ "src" ]
+omit = [ "**/__init__.py", "tools/*.py" ]
+branch = true
+parallel = true
 [tool.coverage.paths]
 source = [ "src" ]
 [tool.coverage.report]
+fail_under = 98  # TODO dvp: increase limit to 100 with code maturing
+omit = [ "**/__init__.py", "**/types.py", "*_tab.py" ]
 exclude_lines = [
   "def __repr__",
   "if __name__ == .__main__.:",
   "if 0:",
-  "if TYPE_CHECKING:",
   "if self.debug",
+  "if TYPE_CHECKING:",
   "pragma: no cover",
   "raise AssertionError",
   "raise NotImplementedError",
 ]
-fail_under = 98  # TODO dvp: increase limit to 100 with code maturing
-ignore_errors = true
-omit = [ "**/__init__.py", "**/types.py", "*_tab.py" ]
-show_missing = true
 skip_covered = true
+show_missing = true
 sort = "Cover"
-[tool.coverage.run]
-branch = true
-omit = [ "**/__init__.py", "tools/*.py" ]
-parallel = true
-source = [ "src" ]
+ignore_errors = true
 
 [tool.marimo.runtime]
 pythonpath = [ "notebooks", "notebooks/nb_common" ]
