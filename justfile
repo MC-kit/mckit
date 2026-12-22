@@ -34,8 +34,7 @@ export HOST := "$(hostname)"
 # create venv, if not exists
 [group('dev')]
 @venv *args=f"--python {{default_python}}":
-    #!/bin/bash
-    [ -d .venv ] || uv venv {{ args }}
+    {{ if path_exists(".venv") == "true" { "echo '.venv already exists'" } else { "uv venv " + args } }}
 
 # build package
 [group('dev')]
@@ -48,44 +47,14 @@ export HOST := "$(hostname)"
 @check-dist: build
     uvx twine check dist/*
 
+# platform-specific clean commands
+_clean_windows := "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue .cache,.eggs,.mypy_cache,.pytest_cache,.ruff_cache,.venv,_build,build,dist,docs/_build,htmlcov; Get-ChildItem -Recurse -Directory -Filter __pycache__ -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Get-ChildItem src/mckit -Recurse -File -Include *.so,*.so.*,*.dll,*.dylib -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; Get-ChildItem -Recurse -File -Filter *.puml -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue"
+_clean_unix := 'rm -rf .cache .eggs .mypy_cache .pytest_cache .ruff_cache .venv _build build dist docs/_build htmlcov; find . -type d -name __pycache__ -prune -exec rm -rf {} +; find src/mckit -type f \( -name "*.so" -o -name "*.so.*" -o -name "*.dll" -o -name "*.dylib" \) -delete; find . -type f -name "*.puml" -delete'
+
 # clean reproducible files
 [group('dev')]
 @clean:
-    #!/bin/bash
-    dirs_to_clean=(
-        ".cache"
-        ".eggs"
-        ".mypy_cache"
-        ".pytest_cache"
-        ".ruff_cache"
-        ".venv"
-        "_build"
-        "build"
-        "dist"
-        "docs/_build"
-        "htmlcov"
-    )
-    for d in "${dirs_to_clean[@]}"; do
-       [ -d "$d" ] && echo "removing $d" && rm -fr "$d" 
-    done
-    dirs_to_clean=(
-        "__pycache__"
-    )
-    for d in "${dirs_to_clean[@]}"; do
-        find . -type d -wholename "$d" -exec rm -rf {} +
-    done
-    files_to_clean=(
-        "*.so"
-        "*.so.*"
-        "*.dll"
-        "*.dylib"
-    )
-    for f in "${files_to_clean[@]}"; do
-        find src/mckit -type f -name "$f" -exec rm -f {} +
-    done
-    # pixi clean
-    #pyreverse files
-    find . -type f -name "*.puml" -delete
+    {{ if os_family() == "windows" { _clean_windows } else { _clean_unix } }}
 
 # install package
 [group('dev')]
@@ -182,16 +151,9 @@ export HOST := "$(hostname)"
 # compare benchmark with local baseline
 [group('test')]
 @benchmark-compare:
-    #!/bin/bash
     uv run --no-dev --group test pytest benchmarks -n0 --benchmark-enable --benchmark-json=.cache/benchmarks/current.json
-    uv run python tools/compare_benchmarks.py \
-        --baseline .cache/benchmarks/baseline.json \
-        --current .cache/benchmarks/current.json \
-        --output benchmarks/reports/{{ HOST }}.md \
-        --threshold 15
-    uv run python tools/check_regressions.py \
-        --baseline .cache/benchmarks/baseline.json --current .cache/benchmarks/current.json \
-        --threshold 20 --sigma 3
+    uv run python tools/compare_benchmarks.py --baseline .cache/benchmarks/baseline.json --current .cache/benchmarks/current.json --output benchmarks/reports/{{ HOST }}.md --threshold 15
+    uv run python tools/check_regressions.py --baseline .cache/benchmarks/baseline.json --current .cache/benchmarks/current.json --threshold 20 --sigma 3
 
 # ruff check and format
 [group('style')]
